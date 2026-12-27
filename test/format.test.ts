@@ -32,6 +32,11 @@ test('files that cannot be parsed make the check fail', async () => {
   }
 });
 
+test('Prettier config files in the project are not loaded', async () => {
+  enterProject({ 'prettier.config.mjs': "throw new Error('loaded');\n", 'a.js': 'let a;\n' });
+  assert.equal((await checkFormatting(defaultConfig)).success, true);
+});
+
 test('only staged or named files are processed', async () => {
   const dir = enterProject({ 'a.js': UGLY, 'b.md': '*  item\n', 'c.js': UGLY });
   git(dir, 'init', '-q');

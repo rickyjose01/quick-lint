@@ -131,12 +131,16 @@ async function processFiles(
   const cwd = process.cwd();
   const prettier = await loadPrettier();
   const prettierConfig = buildPrettierConfig(config);
-  const ignorePath = IGNORE_PATHS.map((name) => path.join(cwd, name));
+  const fileInfoOptions = {
+    ignorePath: IGNORE_PATHS.map((name) => path.join(cwd, name)),
+    // The options come from the quicklint config, so do not load prettier.config.* files
+    resolveConfig: false,
+  };
 
   for (const filePath of await resolveFiles(config, cwd, options)) {
     const relativePath = path.relative(cwd, filePath);
     try {
-      const { ignored, inferredParser } = await prettier.getFileInfo(filePath, { ignorePath });
+      const { ignored, inferredParser } = await prettier.getFileInfo(filePath, fileInfoOptions);
       if (ignored || !inferredParser) continue;
 
       result.totalFiles++;

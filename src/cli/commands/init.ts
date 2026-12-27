@@ -10,7 +10,12 @@ import { emitIdeConfigs } from '../../ide/config-emitter.js';
 import { parseJsonObject, readTextIfExists } from '../../utils/json-file.js';
 import { logger } from '../../utils/logger.js';
 import { runNpm } from '../../utils/npm.js';
-import { getPackageInfo, PACKAGE_NAME, PACKAGE_ROOT, type PackageInfo } from '../../utils/package-info.js';
+import {
+  getPackageInfo,
+  PACKAGE_NAME,
+  PACKAGE_ROOT,
+  type PackageInfo,
+} from '../../utils/package-info.js';
 import { withSpinner } from '../../utils/spinner.js';
 import { readState, updateState } from '../../utils/state.js';
 import chalk from 'chalk';
@@ -71,7 +76,8 @@ async function installMissingPeers(cwd: string): Promise<void> {
 
   const names = missing.map(({ name }) => name);
   logger.info(`Installing ${missing.length} missing package(s): ${names.join(', ')}`);
-  if (!npmInstall(cwd, missing.map(({ spec }) => spec))) return;
+  const specs = missing.map(({ spec }) => spec);
+  if (!npmInstall(cwd, specs)) return;
 
   // Remembered so that `eject` only uninstalls what `init` installed
   await updateState(cwd, (state) => {
