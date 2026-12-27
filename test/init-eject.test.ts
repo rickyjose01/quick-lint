@@ -25,7 +25,7 @@ test('missing peers are requested with their supported range', () => {
   ]);
 });
 
-test('init twice, then an eject preview, keeps everything the user wrote', () => {
+test('init twice, then an eject preview, keeps everything the user wrote', async () => {
   const own = {
     '.husky/pre-commit': 'npm run my-check\n',
     'eslint.config.mjs': 'export default [];\n',
@@ -34,14 +34,14 @@ test('init twice, then an eject preview, keeps everything the user wrote', () =>
   const dir = createHost(own);
 
   for (let i = 0; i < 2; i++) {
-    const { status, stderr } = runCli(dir, 'init');
+    const { status, stderr } = await runCli(dir, 'init');
     assert.equal(status, 0, stderr);
   }
   assert.equal(read(dir, '.husky/pre-commit'), 'npm run my-check\nnpx lint-staged\n');
   assert.equal(read(dir, 'eslint.config.mjs'), own['eslint.config.mjs']);
   assert.match(read(dir, '.vscode/settings.json'), /\/\/ mine/);
 
-  const preview = runCli(dir, 'eject', '--dry-run');
+  const preview = await runCli(dir, 'eject', '--dry-run');
   assert.equal(preview.status, 0, preview.stderr);
   assert.match(preview.stdout, /Would remove \.lintstagedrc\.json/);
   assert.match(preview.stdout, /Would remove quicklint\.config\.mjs/);
@@ -51,17 +51,17 @@ test('init twice, then an eject preview, keeps everything the user wrote', () =>
   assert.ok(exists(dir, 'quicklint.config.mjs'));
 });
 
-test('init keeps an existing config in any supported format', () => {
+test('init keeps an existing config in any supported format', async () => {
   const dir = createHost({ '.quicklintrc.json': '{ "husky": { "enabled": false } }' });
-  assert.equal(runCli(dir, 'init').status, 0);
+  assert.equal((await runCli(dir, 'init')).status, 0);
   assert.equal(exists(dir, 'quicklint.config.mjs'), false);
   assert.equal(exists(dir, '.husky'), false);
 });
 
-test('init creates a .js config only in ES module packages', () => {
+test('init creates a .js config only in ES module packages', async () => {
   const dir = createHost();
   const pkg = JSON.parse(read(dir, 'package.json'));
   writeFiles(dir, { 'package.json': JSON.stringify({ ...pkg, type: 'module' }) });
-  assert.equal(runCli(dir, 'init').status, 0);
+  assert.equal((await runCli(dir, 'init')).status, 0);
   assert.ok(exists(dir, 'quicklint.config.js'));
 });

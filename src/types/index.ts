@@ -20,7 +20,6 @@ export interface QuickLintConfig {
 export interface EslintConfig {
     enabled: boolean;
     rules: Linter.RulesRecord;
-    extends: string[];
     ignorePatterns: string[];
     react: boolean;
     typescript: boolean;
@@ -108,9 +107,16 @@ export interface CheckResult {
     };
 }
 
+export interface FormatFailure {
+    filePath: string;
+    error: string;
+}
+
 export interface PrettierResult {
     success: boolean;
     unformattedFiles: string[];
+    /** Files that Prettier could not parse or write. */
+    failedFiles: FormatFailure[];
     totalFiles: number;
     duration: number;
 }

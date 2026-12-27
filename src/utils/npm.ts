@@ -12,5 +12,6 @@ export function runNpm(cwd: string, args: string[], stdio: StdioOptions): void {
   if (unsafe) throw new Error(`Refusing to pass this argument to npm: ${unsafe}`);
 
   // A shell is needed to run npm.cmd on Windows. The quotes protect "^" and "||" in ranges
+  // eslint-disable-next-line sonarjs/os-command -- arguments are checked above
   execSync(['npm', ...args.map((arg) => `"${arg}"`)].join(' '), { cwd, stdio });
 }

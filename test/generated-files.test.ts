@@ -6,6 +6,8 @@ import { defaultConfig } from '../src/config/defaults.js';
 import { emitIdeConfigs, removeIdeConfigs } from '../src/ide/config-emitter.js';
 import { configWith, enterProject, exists, read, writeFiles } from './helpers.js';
 
+const SETTINGS_FILE = '.vscode/settings.json';
+const PRETTIERRC = '.prettierrc.json';
 const SETTINGS = `{
     // My favourite size
     "editor.tabSize": 4,
@@ -15,10 +17,10 @@ const SETTINGS = `{
 `;
 
 test('VS Code settings keep comments, formatting and user values', async () => {
-  const dir = enterProject({ '.vscode/settings.json': SETTINGS });
+  const dir = enterProject({ [SETTINGS_FILE]: SETTINGS });
   await emitIdeConfigs(defaultConfig);
 
-  const settings = read(dir, '.vscode/settings.json');
+  const settings = read(dir, SETTINGS_FILE);
   assert.match(settings, /\/\/ My favourite size/);
   assert.match(settings, /\/\* trailing comma next \*\//);
   assert.match(settings, /"editor.defaultFormatter": "biomejs.biome"/);
@@ -26,14 +28,14 @@ test('VS Code settings keep comments, formatting and user values', async () => {
   assert.match(settings, /^ {4}"eslint.useFlatConfig": true/m);
 
   await emitIdeConfigs(defaultConfig);
-  assert.equal(read(dir, '.vscode/settings.json'), settings);
+  assert.equal(read(dir, SETTINGS_FILE), settings);
 });
 
 test('a broken VS Code file is left alone', async () => {
   const broken = '{ "editor.tabSize": 4, oops';
-  const dir = enterProject({ '.vscode/settings.json': broken, '.vscode/extensions.json': broken });
+  const dir = enterProject({ [SETTINGS_FILE]: broken, '.vscode/extensions.json': broken });
   await emitIdeConfigs(defaultConfig);
-  assert.equal(read(dir, '.vscode/settings.json'), broken);
+  assert.equal(read(dir, SETTINGS_FILE), broken);
   assert.equal(read(dir, '.vscode/extensions.json'), broken);
 });
 
@@ -52,7 +54,7 @@ test('extension recommendations are appended', async () => {
 test('config files the user wrote are neither overwritten nor removed', async () => {
   const files = {
     'eslint.config.mjs': 'export default [];\n',
-    '.prettierrc.json': '{ "semi": false }\n',
+    [PRETTIERRC]: '{ "semi": false }\n',
     '.lintstagedrc.json': '{ "*.ts": "my-lint" }\n',
   };
   const dir = enterProject(files);
@@ -76,13 +78,13 @@ test('generated files follow config changes and are removed again', async () => 
 
   const changed = configWith({ prettier: { semi: false } });
   await emitIdeConfigs(changed);
-  assert.equal(JSON.parse(read(dir, '.prettierrc.json')).semi, false);
+  assert.equal(JSON.parse(read(dir, PRETTIERRC)).semi, false);
 
   // Reformatting a generated file does not make it the user's
-  writeFiles(dir, { '.prettierrc.json': JSON.stringify(JSON.parse(read(dir, '.prettierrc.json'))) });
+  writeFiles(dir, { [PRETTIERRC]: JSON.stringify(JSON.parse(read(dir, PRETTIERRC))) });
   await removeIdeConfigs(defaultConfig);
   await removeLintStaged(defaultConfig);
-  for (const name of ['eslint.config.mjs', '.prettierrc.json', '.lintstagedrc.json']) {
+  for (const name of ['eslint.config.mjs', PRETTIERRC, '.lintstagedrc.json']) {
     assert.equal(exists(dir, name), false, name);
   }
 });

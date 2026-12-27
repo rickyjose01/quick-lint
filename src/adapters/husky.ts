@@ -15,8 +15,11 @@ import { logger } from '../utils/logger.js';
 import { readState, updateState, type InitState } from '../utils/state.js';
 
 const HUSKY_DIR = '.husky';
-const HOOKS_PATH = `${HUSKY_DIR}/_`;
+const HOOKS_PATH_KEY = 'core.hooksPath';
+const PACKAGE_JSON = 'package.json';
 const PREPARE_COMMAND = 'husky';
+
+const removed = (dryRun: boolean): string => (dryRun ? 'Would remove' : 'Removed');
 
 // ─── Hook file editing ──────────────────────────────────────
 
@@ -52,7 +55,7 @@ function isEmptyHook(content: string): boolean {
 // ─── package.json "prepare" script ──────────────────────────
 
 async function getPrepareScript(cwd: string): Promise<{ text: string; prepare?: string } | null> {
-  const text = await readTextIfExists(path.join(cwd, 'package.json'));
+  const text = await readTextIfExists(path.join(cwd, PACKAGE_JSON));
   const pkg = text === null ? null : parseJsonObject(text);
   if (text === null || !pkg) return null;
   return { text, prepare: (pkg.scripts as Record<string, string> | undefined)?.prepare };
@@ -60,7 +63,7 @@ async function getPrepareScript(cwd: string): Promise<{ text: string; prepare?: 
 
 async function setPrepareScript(cwd: string, text: string, value?: string): Promise<void> {
   const updated = editJson(text, [{ path: ['scripts', 'prepare'], value }]);
-  await fs.writeFile(path.join(cwd, 'package.json'), updated, 'utf8');
+  await fs.writeFile(path.join(cwd, PACKAGE_JSON), updated, 'utf8');
 }
 
 async function addPrepareScript(cwd: string): Promise<void> {
@@ -76,6 +79,24 @@ async function addPrepareScript(cwd: string): Promise<void> {
   } else if (!/\bhusky\b/.test(pkg.prepare)) {
     logger.warn('Your "prepare" script does not run husky. Add "husky" to it to share git hooks');
   }
+}
+
+/**
+ * The configured hooks, without the default commands of tools that are disabled.
+ */
+export function resolveHooks(config: QuickLintConfig): Record<string, string> {
+  const { 'pre-commit': lintStaged, 'commit-msg': commitlint } = defaultConfig.husky.hooks;
+  const hooks: Record<string, string> = {};
+
+  for (const [name, command] of Object.entries(config.husky.hooks)) {
+    if (command === lintStaged) {
+      if (!config.lintStaged.enabled) continue;
+      hooks[name] = config.lintStaged.concurrent ? command : `${command} --concurrent false`;
+    } else if (command !== commitlint || config.commitlint.enabled) {
+      hooks[name] = command;
+    }
+  }
+  return hooks;
 }
 
 // ─── Setup ──────────────────────────────────────────────────
@@ -96,7 +117,7 @@ function isGitRepo(): boolean {
 function activateHusky(cwd: string): void {
   try {
     // Run the project's own husky directly, which is much faster than going through npx
-    const entry = createRequire(path.join(cwd, 'package.json')).resolve('husky');
+    const entry = createRequire(path.join(cwd, PACKAGE_JSON)).resolve('husky');
     const bin = path.join(path.dirname(entry), 'bin.js');
     const output = execFileSync(process.execPath, [bin], {
       cwd,
@@ -129,7 +150,20 @@ export async function setupHusky(config: QuickLintConfig): Promise<void> {
   const cwd = process.cwd();
   activateHusky(cwd);
   await addPrepareScript(cwd);
-  await syncHooks(cwd, config.husky.hooks);
+  await syncHooks(cwd, resolveHooks(config));
+}
+
+/** Write a hook file, or delete it when no commands are left in it. */
+async function writeHook(hookPath: string, original: string, content: string): Promise<void> {
+  if (content === original) return;
+  const label = `${HUSKY_DIR}/${path.basename(hookPath)}`;
+  if (isEmptyHook(content)) {
+    await fs.rm(hookPath, { force: true });
+    logger.success(`Removed hook: ${label}`);
+  } else {
+    await fs.writeFile(hookPath, content, { encoding: 'utf8', mode: 0o755 });
+    logger.success(`${original ? 'Updated' : 'Created'} hook: ${label}`);
+  }
 }
 
 /** Make the hook files contain exactly the given quicklint commands, plus the user's own. */
@@ -147,25 +181,14 @@ async function syncHooks(cwd: string, hooks: Record<string, string>): Promise<vo
     const previous = recorded[name] ?? [];
 
     // Drop commands from an earlier config
-    let content = previous
+    const cleaned = previous
       .filter((old) => old !== command)
       .reduce((text, old) => removeHookCommand(text, old), original);
+    const content = command ? addHookCommand(cleaned, command) : cleaned;
 
-    if (command) {
-      const withCommand = addHookCommand(content, command);
-      // A command that was already there and not recorded belongs to the user
-      if (withCommand !== content || previous.includes(command)) next[name] = [command];
-      content = withCommand;
-    }
-
-    if (content === original) continue;
-    if (isEmptyHook(content)) {
-      await fs.rm(hookPath, { force: true });
-      logger.success(`Removed hook: ${HUSKY_DIR}/${name}`);
-    } else {
-      await fs.writeFile(hookPath, content, { encoding: 'utf8', mode: 0o755 });
-      logger.success(`${original ? 'Updated' : 'Created'} hook: ${HUSKY_DIR}/${name}`);
-    }
+    // A command that was already there and not recorded belongs to the user
+    if (command && (content !== cleaned || previous.includes(command))) next[name] = [command];
+    await writeHook(hookPath, original, content);
   }
 
   await updateState(cwd, (state) => {
@@ -178,7 +201,7 @@ async function syncHooks(cwd: string, hooks: Record<string, string>): Promise<vo
 /** Projects set up by quicklint 1.x have no state file, so use the commands it would have added. */
 function legacyHooks(config: QuickLintConfig): InitState['hooks'] {
   const hooks: InitState['hooks'] = {};
-  for (const source of [defaultConfig.husky.hooks, config.husky.hooks]) {
+  for (const source of [defaultConfig.husky.hooks, resolveHooks(config)]) {
     for (const [name, command] of Object.entries(source)) {
       hooks[name] = [...new Set([...(hooks[name] ?? []), command])];
     }
@@ -202,6 +225,28 @@ export async function adoptLegacyHooks(cwd: string, config: QuickLintConfig): Pr
 }
 
 /**
+ * Remove quicklint's commands from one hook file.
+ *
+ * @returns whether the file has other content and was kept
+ */
+async function cleanHook(hookPath: string, commands: string[], dryRun: boolean): Promise<boolean> {
+  const label = `${HUSKY_DIR}/${path.basename(hookPath)}`;
+  const original = await fs.readFile(hookPath, 'utf8');
+  const content = commands.reduce((text, command) => removeHookCommand(text, command), original);
+
+  if (isEmptyHook(content)) {
+    if (!dryRun) await fs.rm(hookPath);
+    logger.success(`${removed(dryRun)} hook: ${label}`);
+    return false;
+  }
+  if (content !== original) {
+    if (!dryRun) await fs.writeFile(hookPath, content, 'utf8');
+    logger.success(`${removed(dryRun)} the quicklint command from ${label}`);
+  }
+  return true;
+}
+
+/**
  * Remove quicklint's commands from the git hooks. Hooks with other content are kept.
  *
  * @returns whether Husky is no longer needed, because no hooks are left
@@ -217,76 +262,53 @@ export async function removeHusky(
 
   // An empty list also covers a missing directory
   const entries = await fs.readdir(huskyDir).catch(() => [] as string[]);
-
   const kept: string[] = [];
   for (const name of entries.filter((entry) => entry !== '_')) {
-    if (!managed[name]) {
-      kept.push(name);
-      continue;
-    }
-    const hookPath = path.join(huskyDir, name);
-    const original = await fs.readFile(hookPath, 'utf8');
-    const content = managed[name].reduce(removeHookCommand, original);
-
-    if (isEmptyHook(content)) {
-      if (!dryRun) await fs.rm(hookPath);
-      logger.success(`${dryRun ? 'Would remove' : 'Removed'} hook: ${HUSKY_DIR}/${name}`);
-    } else {
-      kept.push(name);
-      if (content !== original) {
-        if (!dryRun) await fs.writeFile(hookPath, content, 'utf8');
-        const action = dryRun ? 'Would remove' : 'Removed';
-        logger.success(`${action} the quicklint command from ${HUSKY_DIR}/${name}`);
-      }
-    }
+    const isKept =
+      !managed[name] || (await cleanHook(path.join(huskyDir, name), managed[name], dryRun));
+    if (isKept) kept.push(name);
   }
 
-  if (!dryRun && state) {
+  const isUnused = kept.length === 0;
+  if (isUnused) {
+    if (entries.length > 0) await removeHuskyDir(huskyDir, dryRun);
+    // Projects set up by 1.x have no state file, but always got the script from `husky init`
+    if (state?.addedPrepareScript ?? true) await removePrepareScript(cwd, dryRun);
+  } else {
+    logger.info(`Kept your own files in ${HUSKY_DIR}/: ${kept.join(', ')}`);
+  }
+
+  if (state && !dryRun) {
     await updateState(cwd, (current) => {
       current.hooks = {};
+      if (isUnused) current.addedPrepareScript = false;
     });
   }
-
-  if (kept.length > 0) {
-    logger.info(`Kept your own files in ${HUSKY_DIR}/: ${kept.join(', ')}`);
-    return false;
-  }
-
-  await deactivateHusky(cwd, { state, dryRun, hasDirectory: entries.length > 0 });
-  return true;
+  return isUnused;
 }
 
-/** Undo what activating Husky did: the directory, git's hooks path and the "prepare" script. */
-async function deactivateHusky(
-  cwd: string,
-  options: { state: InitState | null; dryRun: boolean; hasDirectory: boolean },
-): Promise<void> {
-  const { state, dryRun, hasDirectory } = options;
-  const pkg = await getPrepareScript(cwd);
-  const addedPrepare = state ? state.addedPrepareScript : true;
-  const removePrepare = addedPrepare && pkg?.prepare === PREPARE_COMMAND;
-
+async function removeHuskyDir(huskyDir: string, dryRun: boolean): Promise<void> {
   if (!dryRun) {
-    await fs.rm(path.join(cwd, HUSKY_DIR), { recursive: true, force: true });
-    try {
-      // Without this, git would keep ignoring .git/hooks
-      if (runGit(['config', '--local', 'core.hooksPath']).trim() === HOOKS_PATH) {
-        runGit(['config', '--local', '--unset', 'core.hooksPath']);
-      }
-    } catch {
-      // Not a git repository, or hooksPath was not set
-    }
-    if (removePrepare && pkg) {
-      await setPrepareScript(cwd, pkg.text);
-      if (state) {
-        await updateState(cwd, (current) => {
-          current.addedPrepareScript = false;
-        });
-      }
-    }
+    await fs.rm(huskyDir, { recursive: true, force: true });
+    unsetHooksPath();
   }
+  logger.success(`${removed(dryRun)} ${HUSKY_DIR} directory`);
+}
 
-  const action = dryRun ? 'Would remove' : 'Removed';
-  if (hasDirectory) logger.success(`${action} ${HUSKY_DIR} directory`);
-  if (removePrepare) logger.success(`${action} "prepare": "husky" from package.json`);
+/** Give control back to .git/hooks, which git ignores while core.hooksPath points to husky. */
+function unsetHooksPath(): void {
+  try {
+    if (runGit(['config', '--local', HOOKS_PATH_KEY]).trim() === `${HUSKY_DIR}/_`) {
+      runGit(['config', '--local', '--unset', HOOKS_PATH_KEY]);
+    }
+  } catch {
+    // Not a git repository, or the option was not set
+  }
+}
+
+async function removePrepareScript(cwd: string, dryRun: boolean): Promise<void> {
+  const pkg = await getPrepareScript(cwd);
+  if (pkg?.prepare !== PREPARE_COMMAND) return;
+  if (!dryRun) await setPrepareScript(cwd, pkg.text);
+  logger.success(`${removed(dryRun)} "prepare": "husky" from ${PACKAGE_JSON}`);
 }

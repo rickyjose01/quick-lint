@@ -4,17 +4,11 @@
  */
 import { loadConfig } from '../../config/loader.js';
 import { runEslint } from '../../adapters/eslint.js';
+import { isSonarRule } from '../../adapters/sonarqube.js';
 import { logger } from '../../utils/logger.js';
 import { withSpinner } from '../../utils/spinner.js';
 import type { FileResult } from '../../types/index.js';
 import chalk from 'chalk';
-
-/**
- * Check if a rule ID belongs to the SonarJS plugin.
- */
-function isSonarRule(ruleId: string | null | undefined): boolean {
-  return !!ruleId && ruleId.startsWith('sonarjs/');
-}
 
 function countSeverities(messages: FileResult['messages']) {
   let errors = 0;

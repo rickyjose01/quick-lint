@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import { createRequire } from 'node:module';
 import * as os from 'node:os';
@@ -51,6 +51,7 @@ export function exists(dir: string, name: string): boolean {
 }
 
 export function git(dir: string, ...args: string[]): string {
+  // eslint-disable-next-line sonarjs/no-os-command-from-path -- tests run in a trusted environment
   return execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe' });
 }
 
@@ -61,12 +62,16 @@ export interface CliResult {
 }
 
 /** Run the CLI from source in the given directory. */
-export function runCli(dir: string, ...args: string[]): CliResult {
+export async function runCli(dir: string, ...args: string[]): Promise<CliResult> {
   const cli = path.join(ROOT, 'src', 'cli', 'index.ts');
-  return spawnSync(process.execPath, ['--import', TSX, cli, ...args], {
-    cwd: dir,
-    encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '1' },
+  const options = { cwd: dir, env: { ...process.env, NO_COLOR: '1' } };
+  return new Promise((resolve) => {
+    const child = execFile(
+      process.execPath,
+      ['--import', TSX, cli, ...args],
+      options,
+      (_error, stdout, stderr) => resolve({ status: child.exitCode, stdout, stderr }),
+    );
   });
 }
 

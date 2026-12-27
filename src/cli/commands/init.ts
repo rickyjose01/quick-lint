@@ -50,7 +50,8 @@ function npmInstall(cwd: string, specs: string[]): boolean {
     const { stderr } = error as { stderr?: Buffer };
     if (stderr?.length) logger.error(stderr.toString().trim());
     logger.warn('Some packages could not be installed automatically');
-    logger.info(`Try manually: npm install --save-dev ${specs.map((s) => `"${s}"`).join(' ')}`);
+    const quoted = specs.map((spec) => JSON.stringify(spec)).join(' ');
+    logger.info(`Try manually: npm install --save-dev ${quoted}`);
     return false;
   }
 }

@@ -1,48 +1,24 @@
 /**
  * Deep merge utility for combining config objects.
- * Arrays are concatenated (not replaced). Objects are recursively merged.
+ * Objects are merged recursively. Arrays and other values replace the previous value.
  */
+export function deepMerge<T extends object>(target: T, ...sources: Array<object | undefined>): T {
+  const result = { ...target } as Record<string, unknown>;
 
-export function deepMerge<T extends Record<string, unknown>>(
-    target: T,
-    ...sources: Array<Partial<T>>
-): T {
-    const result = { ...target } as Record<string, unknown>;
-
-    for (const source of sources) {
-        if (!source || typeof source !== 'object') continue;
-
-        for (const key of Object.keys(source)) {
-            const targetVal = result[key];
-            const sourceVal = (source as Record<string, unknown>)[key];
-
-            if (sourceVal === undefined) continue;
-
-            if (
-                isPlainObject(targetVal) &&
-                isPlainObject(sourceVal)
-            ) {
-                result[key] = deepMerge(
-                    targetVal as Record<string, unknown>,
-                    sourceVal as Record<string, unknown>
-                );
-            } else if (Array.isArray(targetVal) && Array.isArray(sourceVal)) {
-                // Deduplicate when merging arrays (useful for extends, ignorePatterns)
-                result[key] = [...new Set([...targetVal, ...sourceVal])];
-            } else {
-                result[key] = sourceVal;
-            }
-        }
+  for (const source of sources) {
+    for (const [key, value] of Object.entries(source ?? {})) {
+      if (value === undefined || key === '__proto__') continue;
+      const current = result[key];
+      result[key] =
+        isPlainObject(current) && isPlainObject(value) ? deepMerge(current, value) : value;
     }
+  }
 
-    return result as T;
+  return result as T;
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-    return (
-        typeof value === 'object' &&
-        value !== null &&
-        !Array.isArray(value) &&
-        Object.getPrototypeOf(value) === Object.prototype
-    );
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }

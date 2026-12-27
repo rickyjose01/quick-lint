@@ -3,152 +3,116 @@
  */
 import * as path from 'node:path';
 import { cosmiconfig } from 'cosmiconfig';
-import { parseJsonObject, readTextIfExists } from '../utils/json-file.js';
 import { deepMerge } from '../utils/merge.js';
 import { defaultConfig } from './defaults.js';
+import { validateConfig } from './schema.js';
+import { parseJsonObject, readTextIfExists } from '../utils/json-file.js';
 import { logger } from '../utils/logger.js';
 import type { QuickLintConfig } from '../types/index.js';
 
 const MODULE_NAME = 'quicklint';
+const PACKAGE_JSON = 'package.json';
 
 /** Config file names, in order of precedence. */
 export const CONFIG_FILES = [
-    `${MODULE_NAME}.config.js`,
-    `${MODULE_NAME}.config.cjs`,
-    `${MODULE_NAME}.config.mjs`,
-    `${MODULE_NAME}.config.json`,
-    `.${MODULE_NAME}rc`,
-    `.${MODULE_NAME}rc.json`,
-    `.${MODULE_NAME}rc.js`,
-    `.${MODULE_NAME}rc.cjs`,
+  `${MODULE_NAME}.config.js`,
+  `${MODULE_NAME}.config.cjs`,
+  `${MODULE_NAME}.config.mjs`,
+  `${MODULE_NAME}.config.json`,
+  `.${MODULE_NAME}rc`,
+  `.${MODULE_NAME}rc.json`,
+  `.${MODULE_NAME}rc.js`,
+  `.${MODULE_NAME}rc.cjs`,
 ];
 
 const explorer = cosmiconfig(MODULE_NAME, {
-    searchPlaces: [...CONFIG_FILES, 'package.json'],
+  searchPlaces: [...CONFIG_FILES, PACKAGE_JSON],
 });
+
+const cache = new Map<string, QuickLintConfig>();
 
 /**
  * Name of the file in `cwd` that holds the quicklint config, without loading it.
  */
 export async function findConfigFile(cwd: string): Promise<string | null> {
-    for (const name of CONFIG_FILES) {
-        if ((await readTextIfExists(path.join(cwd, name))) !== null) return name;
-    }
-    const pkg = await readTextIfExists(path.join(cwd, 'package.json'));
-    return pkg !== null && parseJsonObject(pkg)?.[MODULE_NAME] ? 'package.json' : null;
+  for (const name of CONFIG_FILES) {
+    if ((await readTextIfExists(path.join(cwd, name))) !== null) return name;
+  }
+  const pkg = await readTextIfExists(path.join(cwd, PACKAGE_JSON));
+  return pkg !== null && parseJsonObject(pkg)?.[MODULE_NAME] ? PACKAGE_JSON : null;
 }
 
-let cachedConfig: QuickLintConfig | null = null;
-
 /**
- * Merge a user config into a base config.
+ * Merge a user config into a base config. Arrays replace the base value, except for
+ * `eslint.ignorePatterns`, which is additive: nobody wants to lint node_modules.
  */
-export function mergeConfig(
-    base: QuickLintConfig,
-    userConfig: Record<string, unknown>,
-): QuickLintConfig {
-    const merged = deepMerge(
-        base as unknown as Record<string, unknown>,
-        userConfig,
-    ) as unknown as QuickLintConfig;
-    fixRuleMerge(merged, userConfig);
-    return merged;
+export function mergeConfig(base: QuickLintConfig, userConfig: object): QuickLintConfig {
+  const merged = deepMerge(structuredClone(base), userConfig);
+  merged.eslint.ignorePatterns = [
+    ...new Set([...base.eslint.ignorePatterns, ...merged.eslint.ignorePatterns]),
+  ];
+  return merged;
+}
+
+/** Validate a loaded config and apply it to the defaults. Throws when it is invalid. */
+function resolveConfig(userConfig: unknown, filePath: string): QuickLintConfig {
+  const { errors, warnings } = validateConfig(userConfig);
+  for (const warning of warnings) logger.notice(`${path.basename(filePath)}: ${warning}`);
+  if (errors.length > 0) {
+    throw new Error(`Invalid config in ${filePath}:\n  - ${errors.join('\n  - ')}`);
+  }
+  return mergeConfig(defaultConfig, userConfig as object);
+}
+
+async function readConfig<T>(load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not load the quicklint config: ${reason}`, { cause: error });
+  }
 }
 
 /**
- * Fix rule objects after deepMerge.
+ * Load the quicklint config by searching for config files and merging with defaults.
  *
- * deepMerge concatenates arrays, which is correct for `ignorePatterns` and
- * `extends`, but WRONG for ESLint/SonarJS rule values like `['warn', 15]`.
- * Those are tuples that must be replaced entirely, not concatenated.
- *
- * This function re-applies the user's rule objects as shallow overrides
- * so that individual rule entries fully replace the defaults.
+ * Throws when the config is broken: silently using the defaults would check the project
+ * against the wrong rules. Messages go to stderr, because this also runs inside ESLint, whose
+ * stdout may be parsed by other tools.
  */
-function fixRuleMerge(
-    merged: QuickLintConfig,
-    userConfig: Record<string, unknown>,
-): void {
-    const user = userConfig as Partial<Record<string, Record<string, unknown>>>;
+export async function loadConfig(cwd: string = process.cwd()): Promise<QuickLintConfig> {
+  const cached = cache.get(cwd);
+  if (cached) return cached;
 
-    if (user.eslint?.rules) {
-        merged.eslint.rules = {
-            ...defaultConfig.eslint.rules,
-            ...user.eslint.rules,
-        } as typeof merged.eslint.rules;
-    }
-    if (user.sonarqube?.rules) {
-        merged.sonarqube.rules = {
-            ...defaultConfig.sonarqube.rules,
-            ...user.sonarqube.rules,
-        } as typeof merged.sonarqube.rules;
-    }
-    if (user.commitlint?.rules) {
-        merged.commitlint.rules = {
-            ...defaultConfig.commitlint.rules,
-            ...user.commitlint.rules as Record<string, unknown>,
-        };
-    }
-}
+  const result = await readConfig(async () => explorer.search(cwd));
+  if (result && !result.isEmpty) {
+    logger.notice(`Config loaded from ${result.filepath}`);
+  } else {
+    logger.notice('No config found — using defaults');
+  }
 
-/**
- * Load the quicklint config by searching for config files
- * and merging with defaults
- */
-export async function loadConfig(cwd?: string): Promise<QuickLintConfig> {
-    if (cachedConfig) return cachedConfig;
-
-    try {
-        const result = await explorer.search(cwd || process.cwd());
-
-        if (result && result.config) {
-            logger.info(`Config loaded from ${result.filepath}`);
-            cachedConfig = deepMerge(
-                defaultConfig as unknown as Record<string, unknown>,
-                result.config as Record<string, unknown>
-            ) as unknown as QuickLintConfig;
-
-            // Fix rule tuples that deepMerge incorrectly concatenated
-            fixRuleMerge(cachedConfig, result.config as Record<string, unknown>);
-        } else {
-            logger.info('No config file found — using defaults');
-            cachedConfig = { ...defaultConfig };
-        }
-    } catch (error) {
-        logger.warn(
-            `Error loading config: ${error instanceof Error ? error.message : String(error)}`
-        );
-        logger.info('Falling back to defaults');
-        cachedConfig = { ...defaultConfig };
-    }
-
-    return cachedConfig!;
+  const config =
+    result && !result.isEmpty
+      ? resolveConfig(result.config, result.filepath)
+      : structuredClone(defaultConfig);
+  cache.set(cwd, config);
+  return config;
 }
 
 /**
  * Clear the cached config (useful for testing)
  */
 export function clearConfigCache(): void {
-    cachedConfig = null;
+  cache.clear();
+  explorer.clearCaches();
 }
 
 /**
  * Load config from a specific file path
  */
-export async function loadConfigFromFile(
-    filePath: string
-): Promise<QuickLintConfig> {
-    const result = await explorer.load(filePath);
-    if (result && result.config) {
-        const merged = deepMerge(
-            defaultConfig as unknown as Record<string, unknown>,
-            result.config as Record<string, unknown>
-        ) as unknown as QuickLintConfig;
-
-        // Fix rule tuples that deepMerge incorrectly concatenated
-        fixRuleMerge(merged, result.config as Record<string, unknown>);
-
-        return merged;
-    }
-    return { ...defaultConfig };
+export async function loadConfigFromFile(filePath: string): Promise<QuickLintConfig> {
+  const result = await readConfig(async () => explorer.load(filePath));
+  return result && !result.isEmpty
+    ? resolveConfig(result.config, result.filepath)
+    : structuredClone(defaultConfig);
 }

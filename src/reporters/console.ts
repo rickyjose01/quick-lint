@@ -121,6 +121,10 @@ function printPrettierResult(result: PrettierResult): void {
     `  ${icon} ${chalk.bold('Prettier')} — ${result.unformattedFiles.length} unformatted files out of ${result.totalFiles} (${(result.duration / 1000).toFixed(2)}s)`,
   );
 
+  for (const { filePath, error } of result.failedFiles) {
+    console.log(`    ${chalk.red('error')}  ${filePath}: ${error}`);
+  }
+
   if (result.unformattedFiles.length > 0) {
     const filesToShow = result.unformattedFiles.slice(0, 10);
     for (const file of filesToShow) {

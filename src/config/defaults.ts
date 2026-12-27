@@ -54,14 +54,13 @@ export const defaultConfig: QuickLintConfig = {
                 array: false,
             }],
         },
-        extends: [],
         ignorePatterns: [
-            'node_modules',
-            'dist',
-            'build',
-            '.next',
-            'coverage',
-            '*.min.js',
+            '**/node_modules/',
+            '**/dist/',
+            '**/build/',
+            '**/.next/',
+            '**/coverage/',
+            '**/*.min.js',
         ],
         react: true,
         typescript: true,
@@ -104,8 +103,9 @@ export const defaultConfig: QuickLintConfig = {
         enabled: true,
         concurrent: true,
         config: {
-            '*.{js,jsx,ts,tsx}': ['eslint --fix', 'prettier --write'],
-            '*.{json,md,html,yml,yaml}': ['prettier --write'],
+            // quicklint's own commands follow this config even without generated IDE files
+            '*.{js,jsx,ts,tsx}': ['quicklint lint --fix', 'quicklint format'],
+            '*.{json,md,html,yml,yaml}': ['quicklint format'],
         },
     },
 

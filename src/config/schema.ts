@@ -1,89 +1,129 @@
 /**
  * Config validation schema
  */
+import { isPlainObject } from '../utils/merge.js';
 
-function validateEslintConfig(eslint: unknown, errors: string[]) {
-  if (typeof eslint !== 'object' || eslint === null) {
-    errors.push('eslint config must be an object');
-    return;
-  }
-  const eslintCfg = eslint as Record<string, unknown>;
-  if (eslintCfg.rules !== undefined && typeof eslintCfg.rules !== 'object') {
-    errors.push('eslint.rules must be an object');
-  }
-  if (eslintCfg.ignorePatterns !== undefined && !Array.isArray(eslintCfg.ignorePatterns)) {
-    errors.push('eslint.ignorePatterns must be an array');
-  }
+interface Check {
+  expected: string;
+  test: (value: unknown) => boolean;
 }
 
-function validatePrettierConfig(prettier: unknown, errors: string[]) {
-  if (typeof prettier !== 'object' || prettier === null) {
-    errors.push('prettier config must be an object');
-    return;
-  }
-  const prettierCfg = prettier as Record<string, unknown>;
-  if (prettierCfg.tabWidth !== undefined && typeof prettierCfg.tabWidth !== 'number') {
-    errors.push('prettier.tabWidth must be a number');
-  }
-  if (prettierCfg.printWidth !== undefined && typeof prettierCfg.printWidth !== 'number') {
-    errors.push('prettier.printWidth must be a number');
-  }
-  if (
-    prettierCfg.trailingComma !== undefined &&
-    !['all', 'es5', 'none'].includes(prettierCfg.trailingComma as string)
-  ) {
-    errors.push('prettier.trailingComma must be one of: all, es5, none');
-  }
+const boolean: Check = { expected: 'true or false', test: (v) => typeof v === 'boolean' };
+const string: Check = { expected: 'a string', test: (v) => typeof v === 'string' };
+const number: Check = { expected: 'a number', test: (v) => typeof v === 'number' };
+const object: Check = { expected: 'an object', test: isPlainObject };
+
+const isStringArray = (v: unknown): boolean =>
+  Array.isArray(v) && v.every((item) => typeof item === 'string');
+
+const stringArray: Check = { expected: 'an array of strings', test: isStringArray };
+
+function oneOf(...values: string[]): Check {
+  return {
+    expected: `one of: ${values.join(', ')}`,
+    test: (v) => typeof v === 'string' && values.includes(v),
+  };
 }
 
-function validateSonarqubeConfig(sonarqube: unknown, errors: string[]) {
-  if (typeof sonarqube !== 'object' || sonarqube === null) {
-    errors.push('sonarqube config must be an object');
-    return;
+function recordOf(expected: string, test: (value: unknown) => boolean): Check {
+  return { expected, test: (v) => isPlainObject(v) && Object.values(v).every(test) };
+}
+
+/**
+ * Checks by section and option. Options that are not listed are not checked, so that new
+ * Prettier options keep working.
+ */
+const SCHEMA: Record<string, Record<string, Check>> = {
+  eslint: {
+    enabled: boolean,
+    rules: object,
+    ignorePatterns: stringArray,
+    react: boolean,
+    typescript: boolean,
+  },
+  prettier: {
+    enabled: boolean,
+    semi: boolean,
+    singleQuote: boolean,
+    trailingComma: oneOf('all', 'es5', 'none'),
+    tabWidth: number,
+    printWidth: number,
+    endOfLine: oneOf('lf', 'crlf', 'cr', 'auto'),
+  },
+  commitlint: {
+    enabled: boolean,
+    extends: stringArray,
+    rules: object,
+  },
+  sonarqube: {
+    enabled: boolean,
+    rules: object,
+    report: object,
+    'report.format': oneOf('html', 'json', 'both'),
+    'report.outputDir': string,
+  },
+  lintStaged: {
+    enabled: boolean,
+    concurrent: boolean,
+    config: recordOf(
+      'an object of commands (strings or arrays of strings)',
+      (v) => typeof v === 'string' || isStringArray(v),
+    ),
+  },
+  husky: {
+    enabled: boolean,
+    hooks: recordOf('an object of commands (strings)', (v) => typeof v === 'string'),
+  },
+  ide: {
+    generateConfigs: boolean,
+  },
+};
+
+function getOption(section: Record<string, unknown>, option: string): unknown {
+  return option
+    .split('.')
+    .reduce<unknown>((value, key) => (isPlainObject(value) ? value[key] : undefined), section);
+}
+
+export interface ValidationResult {
+  valid: boolean;
+  /** Problems that make the config unusable. */
+  errors: string[];
+  /** Settings that have no effect. */
+  warnings: string[];
+}
+
+function getSectionErrors(name: string, section: unknown, checks: Record<string, Check>): string[] {
+  if (section === undefined) return [];
+  if (!isPlainObject(section)) return [`${name} must be an object`];
+
+  return Object.entries(checks)
+    .filter(([option, check]) => {
+      const value = getOption(section, option);
+      return value !== undefined && !check.test(value);
+    })
+    .map(([option, check]) => `${name}.${option} must be ${check.expected}`);
+}
+
+export function validateConfig(config: unknown): ValidationResult {
+  if (!isPlainObject(config)) {
+    return { valid: false, errors: ['Config must be an object'], warnings: [] };
   }
-  const sonarCfg = sonarqube as Record<string, unknown>;
-  if (sonarCfg.report !== undefined) {
-    const report = sonarCfg.report as Record<string, unknown>;
-    if (
-      report.format !== undefined &&
-      !['html', 'json', 'both'].includes(report.format as string)
-    ) {
-      errors.push('sonarqube.report.format must be one of: html, json, both');
+
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  for (const [name, section] of Object.entries(config)) {
+    if (Object.hasOwn(SCHEMA, name)) {
+      errors.push(...getSectionErrors(name, section, SCHEMA[name]));
+    } else {
+      warnings.push(`"${name}" is not a quicklint option and is ignored`);
     }
   }
-}
 
-function validateHuskyConfig(husky: unknown, errors: string[]) {
-  if (typeof husky !== 'object' || husky === null) {
-    errors.push('husky config must be an object');
-    return;
-  }
-  const huskyCfg = husky as Record<string, unknown>;
-  if (huskyCfg.hooks !== undefined && typeof huskyCfg.hooks !== 'object') {
-    errors.push('husky.hooks must be an object');
-  }
-}
-
-function validateLintStagedConfig(lintStaged: unknown, errors: string[]) {
-  if (typeof lintStaged !== 'object' || lintStaged === null) {
-    errors.push('lintStaged config must be an object');
-  }
-}
-
-export function validateConfig(config: unknown): { valid: boolean; errors: string[] } {
-  const errors: string[] = [];
-
-  if (typeof config !== 'object' || config === null) {
-    return { valid: false, errors: ['Config must be an object'] };
+  if (getOption(config, 'eslint.extends') !== undefined) {
+    warnings.push('eslint.extends has no effect and can be removed');
   }
 
-  const cfg = config as Record<string, unknown>;
-
-  if (cfg.eslint !== undefined) validateEslintConfig(cfg.eslint, errors);
-  if (cfg.prettier !== undefined) validatePrettierConfig(cfg.prettier, errors);
-  if (cfg.sonarqube !== undefined) validateSonarqubeConfig(cfg.sonarqube, errors);
-  if (cfg.husky !== undefined) validateHuskyConfig(cfg.husky, errors);
-  if (cfg.lintStaged !== undefined) validateLintStagedConfig(cfg.lintStaged, errors);
-
-  return { valid: errors.length === 0, errors };
+  return { valid: errors.length === 0, errors, warnings };
 }

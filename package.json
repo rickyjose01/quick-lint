@@ -36,6 +36,7 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsc --watch",
+    "typecheck": "tsc -p tsconfig.test.json",
     "test": "node scripts/test.mjs",
     "lint": "node ./bin/quicklint.js lint",
     "clean": "rimraf dist && npm cache clean --force",

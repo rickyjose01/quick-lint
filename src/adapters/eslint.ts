@@ -118,6 +118,9 @@ export async function buildEslintConfig(config: QuickLintConfig): Promise<Linter
     },
   });
 
+  // ESLint only picks up .js, .mjs and .cjs by itself. This entry adds .jsx
+  flatConfig.push({ files: ['**/*.{js,jsx,mjs,cjs}'] });
+
   // TypeScript support via typescript-eslint
   flatConfig.push(...(await buildTypeScriptConfig(config)));
 
@@ -184,6 +187,9 @@ export async function runEslint(
     overrideConfig: flatConfig,
     fix: options.fix ?? false,
     cwd: process.cwd(),
+    // A project without lintable files is fine, but a misspelled file name is not
+    errorOnUnmatchedPattern: Boolean(options.files?.length),
+    warnIgnored: false,
   });
 
   // Determine which files to lint

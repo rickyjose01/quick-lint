@@ -9,10 +9,7 @@ const files = readdirSync('test')
   .filter((name) => name.endsWith('.test.ts'))
   .map((name) => `test/${name}`);
 
-if (files.length === 0) {
-  console.error('No test files found in test/');
-  process.exit(1);
-}
+if (files.length === 0) throw new Error('No test files found in test/');
 
 const args = ['--import', 'tsx', '--test', ...files];
 const { status } = spawnSync(process.execPath, args, { stdio: 'inherit' });

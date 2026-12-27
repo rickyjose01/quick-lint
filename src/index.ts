@@ -39,6 +39,7 @@ export type {
     LintMessage,
     CheckResult,
     PrettierResult,
+    FormatFailure,
     SonarReport,
     SonarFileReport,
     SonarIssue,

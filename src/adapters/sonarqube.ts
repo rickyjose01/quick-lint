@@ -4,121 +4,192 @@
  * Uses the official `eslint-plugin-sonarjs` (200+ rules by SonarSource) to perform
  * local code quality analysis without requiring a SonarQube server.
  */
-// No longer needs direct ESLint dependency since eslint.ts handles execution
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { runEslint } from './eslint.js';
 import type {
   QuickLintConfig,
+  LintMessage,
   LintResult,
   FileResult,
   SonarReport,
-  SonarFileReport,
   SonarIssue,
 } from '../types/index.js';
 
 // ─── Severity & Category Mapping ────────────────────────────
 
-/** Well-known SonarJS rule prefixes that indicate bugs */
-const BUG_RULES: ReadonlySet<string> = new Set([
+const SONAR_PREFIX = 'sonarjs/';
+
+/** SonarJS rules that indicate bugs. */
+export const BUG_RULES: ReadonlySet<string> = new Set([
+  'argument-type',
+  'array-callback-without-return',
+  'different-types-comparison',
+  'for-loop-increment-sign',
+  'in-operator-type-error',
+  'jsx-no-leaked-render',
+  'new-operator-misuse',
   'no-all-duplicated-branches',
+  'no-collection-size-mischeck',
   'no-element-overwrite',
+  'no-empty-collection',
+  'no-gratuitous-expressions',
+  'no-hook-setter-in-body',
   'no-identical-conditions',
   'no-identical-expressions',
-  'no-one-iteration-loop',
-  'no-use-of-empty-return-value',
-  'no-collection-size-mischeck',
+  'no-ignored-return',
+  'no-misleading-array-reverse',
   'no-redundant-jump',
+  'no-reference-error',
   'no-same-line-conditional',
-  'no-gratuitous-expressions',
+  'no-unthrown-error',
+  'no-use-of-empty-return-value',
+  'non-existent-operator',
+  'null-dereference',
+  'operation-returning-nan',
+  'super-invocation',
 ]);
 
-/** Well-known SonarJS rule prefixes that indicate security vulnerabilities */
-const VULN_KEYWORDS: ReadonlyArray<string> = [
-  'no-hardcoded-credentials',
-  'no-hardcoded-passwords',
-  'csrf',
-  'encryption',
-  'weak-ssl',
-  'socket',
-  'confidential',
-];
-
 /**
- * Map ESLint numeric severity to SonarQube severity tiers.
+ * SonarJS rules that SonarQube classifies as vulnerabilities or security hotspots.
+ * All `aws-*` rules are in this category too.
  */
-function mapSeverity(eslintSeverity: number, ruleId: string | null): SonarIssue['severity'] {
-  const ruleLower = (ruleId ?? '').toLowerCase();
-  if (ruleLower.includes('security') || ruleLower.includes('vulnerability')) {
-    return eslintSeverity === 2 ? 'critical' : 'major';
-  }
-  return eslintSeverity === 2 ? 'major' : 'minor';
+export const VULNERABILITY_RULES: ReadonlySet<string> = new Set([
+  'certificate-transparency',
+  'code-eval',
+  'confidential-information-logging',
+  'content-length',
+  'content-security-policy',
+  'cookie-no-httponly',
+  'cookies',
+  'cors',
+  'csrf',
+  'disabled-auto-escaping',
+  'disabled-resource-integrity',
+  'dns-prefetching',
+  'dynamically-constructed-templates',
+  'encryption',
+  'encryption-secure-mode',
+  'file-permissions',
+  'file-uploads',
+  'frame-ancestors',
+  'hardcoded-secret-signatures',
+  'hashing',
+  'hidden-files',
+  'insecure-cookie',
+  'insecure-jwt-token',
+  'link-with-target-blank',
+  'no-angular-bypass-sanitization',
+  'no-clear-text-protocols',
+  'no-hardcoded-ip',
+  'no-hardcoded-passwords',
+  'no-hardcoded-secrets',
+  'no-intrusive-permissions',
+  'no-ip-forward',
+  'no-mime-sniff',
+  'no-mixed-content',
+  'no-os-command-from-path',
+  'no-referrer-policy',
+  'no-unsafe-unzip',
+  'no-vue-bypass-sanitization',
+  'no-weak-cipher',
+  'no-weak-keys',
+  'os-command',
+  'post-message',
+  'process-argv',
+  'production-debug',
+  'pseudo-random',
+  'publicly-writable-directories',
+  'review-blockchain-mnemonic',
+  'session-regeneration',
+  'slow-regex',
+  'sockets',
+  'sql-queries',
+  'standard-input',
+  'strict-transport-security',
+  'unverified-certificate',
+  'unverified-hostname',
+  'weak-ssl',
+  'web-sql-database',
+  'x-powered-by',
+  'xml-parser-xxe',
+  'xpath',
+]);
+
+const EFFORT: Record<SonarIssue['type'], string> = {
+  bug: '30min',
+  vulnerability: '1h',
+  code_smell: '10min',
+};
+
+const CATEGORY: Record<SonarIssue['type'], NonNullable<LintMessage['category']>> = {
+  bug: 'bug',
+  vulnerability: 'vulnerability',
+  code_smell: 'code-smell',
+};
+
+export function isSonarRule(ruleId: string | null): boolean {
+  return ruleId?.startsWith(SONAR_PREFIX) ?? false;
 }
 
 /**
  * Categorize a SonarJS rule into bug / vulnerability / code_smell.
  */
-function categorizeRule(ruleId: string | null): SonarIssue['type'] {
-  if (!ruleId) return 'code_smell';
-
-  const ruleLower = ruleId.toLowerCase();
-
-  // Check against known bug rule fragments
-  for (const bugRule of BUG_RULES) {
-    if (ruleLower.includes(bugRule)) return 'bug';
-  }
-
-  // Check against known vulnerability keywords
-  for (const keyword of VULN_KEYWORDS) {
-    if (ruleLower.includes(keyword)) return 'vulnerability';
-  }
-
+export function categorizeRule(ruleId: string | null): SonarIssue['type'] {
+  const name = (ruleId ?? '').replace(SONAR_PREFIX, '');
+  if (BUG_RULES.has(name)) return 'bug';
+  if (VULNERABILITY_RULES.has(name) || name.startsWith('aws-')) return 'vulnerability';
   return 'code_smell';
 }
 
 /**
- * Convert SonarIssue type to the LintMessage category format (uses hyphens).
+ * Map ESLint severity to SonarQube severity tiers. Security issues rank one tier higher.
  */
-function mapCategory(type: SonarIssue['type']): 'bug' | 'vulnerability' | 'code-smell' | 'style' {
-  switch (type) {
-    case 'bug':
-      return 'bug';
-    case 'vulnerability':
-      return 'vulnerability';
-    case 'code_smell':
-      return 'code-smell';
-    default:
-      return 'code-smell';
-  }
-}
-
-/**
- * Estimate remediation effort for an issue type.
- */
-function estimateEffort(type: SonarIssue['type']): string {
-  switch (type) {
-    case 'bug':
-      return '30min';
-    case 'vulnerability':
-      return '1h';
-    case 'code_smell':
-      return '10min';
-    default:
-      return '15min';
-  }
+function mapSeverity(
+  severity: LintMessage['severity'],
+  type: SonarIssue['type'],
+): SonarIssue['severity'] {
+  if (type === 'vulnerability') return severity === 'error' ? 'critical' : 'major';
+  return severity === 'error' ? 'major' : 'minor';
 }
 
 // ─── Analysis ───────────────────────────────────────────────
 
 /**
+ * Reduce an ESLint result to the issues found by SonarJS rules.
+ */
+export function extractSonarResult(result: LintResult): LintResult {
+  let errorCount = 0;
+  let warningCount = 0;
+  const files: FileResult[] = [];
+
+  for (const { filePath, messages } of result.files) {
+    const sonarMessages = messages
+      .filter(({ ruleId }) => isSonarRule(ruleId))
+      .map((msg) => ({ ...msg, category: CATEGORY[categorizeRule(msg.ruleId)] }));
+    if (sonarMessages.length === 0) continue;
+
+    files.push({ filePath, messages: sonarMessages });
+    const errors = sonarMessages.filter(({ severity }) => severity === 'error').length;
+    errorCount += errors;
+    warningCount += sonarMessages.length - errors;
+  }
+
+  return {
+    tool: 'sonarqube',
+    success: errorCount === 0,
+    errorCount,
+    warningCount,
+    fixableCount: 0, // SonarJS issues aren't typically auto-fixable
+    files,
+    duration: result.duration,
+  };
+}
+
+/**
  * Run SonarQube analysis using eslint-plugin-sonarjs.
- *
- * This creates a separate ESLint instance configured with ONLY the SonarJS rules
- * so that the report reflects purely SonarQube-style issues.
  */
 export async function runSonarAnalysis(config: QuickLintConfig): Promise<LintResult> {
-  const startTime = Date.now();
-
   if (!config.sonarqube.enabled) {
     return {
       tool: 'sonarqube',
@@ -130,43 +201,8 @@ export async function runSonarAnalysis(config: QuickLintConfig): Promise<LintRes
       duration: 0,
     };
   }
-
-  // Use runEslint to get the properly configured parser (TS/React)
-  const result = await runEslint(config, { files: ['.'] });
-
-  // Filter to retain ONLY sonarjs issues for the specific SonarQube report
-  let totalErrors = 0;
-  let totalWarnings = 0;
-  const sonarFiles: FileResult[] = [];
-
-  for (const file of result.files) {
-    const sonarMsgs = file.messages.filter((m) => m.ruleId?.startsWith('sonarjs/'));
-    if (sonarMsgs.length > 0) {
-      // Map the ESLint-specific categories to Sonar categories
-      const enrichedMsgs = sonarMsgs.map((msg) => ({
-        ...msg,
-        category: mapCategory(categorizeRule(msg.ruleId)),
-      }));
-
-      sonarFiles.push({ filePath: file.filePath, messages: enrichedMsgs });
-
-      for (const m of sonarMsgs) {
-        // Ensure severity strictly represents error/warning strings
-        if (m.severity === 'error') totalErrors++;
-        else totalWarnings++;
-      }
-    }
-  }
-
-  return {
-    tool: 'sonarqube',
-    success: totalErrors === 0,
-    errorCount: totalErrors,
-    warningCount: totalWarnings,
-    fixableCount: 0, // Since SonarJS bugs aren't typically auto-fixable
-    files: sonarFiles,
-    duration: Date.now() - startTime,
-  };
+  // The full ESLint config provides the parser setup for TypeScript and React
+  return extractSonarResult(await runEslint(config));
 }
 
 // ─── Report Builder ─────────────────────────────────────────
@@ -176,50 +212,41 @@ export async function runSonarAnalysis(config: QuickLintConfig): Promise<LintRes
  * suitable for HTML/JSON rendering.
  */
 export function buildSonarReport(result: LintResult): SonarReport {
-  const projectName = getProjectName();
-
-  let bugs = 0;
-  let vulnerabilities = 0;
-  let codeSmells = 0;
-
-  const files: SonarFileReport[] = result.files.map((file) => {
-    const issues: SonarIssue[] = file.messages.map((msg) => {
+  const files = result.files.map(({ filePath, messages }) => ({
+    filePath,
+    issues: messages.map((msg): SonarIssue => {
       const type = categorizeRule(msg.ruleId);
-      const severity = mapSeverity(msg.severity === 'error' ? 2 : 1, msg.ruleId);
-
-      if (type === 'bug') bugs++;
-      else if (type === 'vulnerability') vulnerabilities++;
-      else codeSmells++;
-
       return {
         ruleId: msg.ruleId ?? 'unknown',
-        severity,
+        severity: mapSeverity(msg.severity, type),
         type,
         message: msg.message,
         line: msg.line,
         column: msg.column,
-        effort: estimateEffort(type),
+        effort: EFFORT[type],
       };
-    });
+    }),
+  }));
 
-    return { filePath: file.filePath, issues };
-  });
+  const issues = files.flatMap((file) => file.issues);
+  const count = (type: SonarIssue['type']): number =>
+    issues.filter((issue) => issue.type === type).length;
 
   return {
-    projectName,
+    projectName: getProjectName(),
     timestamp: new Date().toISOString(),
     summary: {
-      bugs,
-      vulnerabilities,
-      codeSmells,
-      totalIssues: bugs + vulnerabilities + codeSmells,
+      bugs: count('bug'),
+      vulnerabilities: count('vulnerability'),
+      codeSmells: count('code_smell'),
+      totalIssues: issues.length,
     },
     files,
   };
 }
 
 /**
- * Read the project name from the nearest package.json.
+ * Read the project name from the package.json in the current directory.
  */
 function getProjectName(): string {
   try {

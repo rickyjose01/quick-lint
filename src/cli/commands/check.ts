@@ -3,40 +3,17 @@
  */
 import { loadConfig } from '../../config/loader.js';
 import { runEslint } from '../../adapters/eslint.js';
+import { extractSonarResult } from '../../adapters/sonarqube.js';
 import { checkFormatting } from '../../adapters/prettier.js';
 import { printCheckResult } from '../../reporters/console.js';
 import { logger } from '../../utils/logger.js';
 import { createSpinner } from '../../utils/spinner.js';
-import type { CheckResult, LintResult, FileResult, QuickLintConfig } from '../../types/index.js';
+import type { CheckResult, QuickLintConfig } from '../../types/index.js';
 
-/**
- * Partition ESLint results into ESLint-only and SonarQube-only results.
- */
-function extractSonarResults(eslintResult: LintResult): LintResult {
-  let sonarErrors = 0;
-  let sonarWarnings = 0;
-  const sonarFiles: FileResult[] = [];
-
-  for (const file of eslintResult.files) {
-    const sonarMsgs = file.messages.filter((m) => m.ruleId && m.ruleId.startsWith('sonarjs/'));
-    if (sonarMsgs.length > 0) {
-      sonarFiles.push({ filePath: file.filePath, messages: sonarMsgs });
-      for (const m of sonarMsgs) {
-        if (m.severity === 'error') sonarErrors++;
-        else sonarWarnings++;
-      }
-    }
-  }
-
-  return {
-    tool: 'sonarqube',
-    success: sonarErrors === 0,
-    errorCount: sonarErrors,
-    warningCount: sonarWarnings,
-    fixableCount: 0,
-    files: sonarFiles,
-    duration: 0,
-  };
+/** A tool that crashed has not checked anything, so the overall result cannot be a pass. */
+function reportCrash(result: CheckResult, error: unknown): void {
+  result.overall.success = false;
+  logger.error(error instanceof Error ? error.message : String(error));
 }
 
 async function executeEslintCheck(config: QuickLintConfig, result: CheckResult): Promise<void> {
@@ -52,7 +29,7 @@ async function executeEslintCheck(config: QuickLintConfig, result: CheckResult):
 
     // Extract SonarQube results from the ESLint run (avoids running twice)
     if (config.sonarqube.enabled) {
-      result.sonarqube = extractSonarResults(result.eslint);
+      result.sonarqube = extractSonarResult(result.eslint);
     }
 
     spinner.succeed(
@@ -60,7 +37,7 @@ async function executeEslintCheck(config: QuickLintConfig, result: CheckResult):
     );
   } catch (error) {
     spinner.fail('ESLint + SonarQube analysis failed');
-    logger.error(error instanceof Error ? error.message : String(error));
+    reportCrash(result, error);
   }
 }
 
@@ -75,11 +52,11 @@ async function executePrettierCheck(config: QuickLintConfig, result: CheckResult
     spinner.succeed(
       result.prettier.success
         ? 'Formatting: all files are properly formatted'
-        : `Formatting: ${result.prettier.unformattedFiles.length} files need formatting`,
+        : `Formatting: ${result.prettier.unformattedFiles.length} files need formatting, ${result.prettier.failedFiles.length} could not be checked`,
     );
   } catch (error) {
     spinner.fail('Prettier check failed');
-    logger.error(error instanceof Error ? error.message : String(error));
+    reportCrash(result, error);
   }
 }
 
