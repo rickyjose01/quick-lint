@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import * as path from 'node:path';
 import { beforeEach, test } from 'node:test';
 import { resolveHooks } from '../src/adapters/husky.js';
 import { defaultConfig } from '../src/config/defaults.js';
-import { clearConfigCache, loadConfig } from '../src/config/loader.js';
+import { clearConfigCache, describeConfigError, loadConfig } from '../src/config/loader.js';
 import { validateConfig } from '../src/config/schema.js';
 import { deepMerge } from '../src/utils/merge.js';
 import { configWith, createProject } from './helpers.js';
+
+const CONFIG = 'quicklint.config.mjs';
 
 beforeEach(() => clearConfigCache());
 
@@ -68,6 +71,45 @@ test('settings without effect are warnings, not errors', () => {
   assert.equal(warnings.length, 2);
 });
 
+test('misspelled options are reported with a suggestion', () => {
+  const { warnings } = validateConfig({
+    eslint: { rule: {} },
+    prettier: { singelQuote: true, somePluginOption: true, useTabs: true },
+    sonarqube: { report: { formt: 'json' } },
+    huskey: {},
+  });
+  assert.equal(warnings.length, 4);
+  for (const [i, pattern] of [
+    /rule".*"rules"/,
+    /"singleQuote"/,
+    /"report\.format"/,
+    /"husky"/,
+  ].entries()) {
+    assert.match(warnings[i], pattern);
+  }
+});
+
+test('errors in a config name the file and line', async () => {
+  const runtime = createProject({
+    [CONFIG]: 'export default {\n  eslint: {},\n  prettier: missing,\n};\n',
+  });
+  await assert.rejects(loadConfig(runtime), /quicklint\.config\.mjs:3$/);
+
+  // The test runner compiles files itself, so create the error that Node.js throws by hand
+  const syntax = createProject({
+    [CONFIG]: 'export default {\n  eslint: {}\n  prettier: {},\n};\n',
+  });
+  const error = Object.assign(new SyntaxError('Unexpected identifier'), {
+    filepath: path.join(syntax, CONFIG),
+  });
+  assert.match(describeConfigError(error), /Unexpected identifier\n.*quicklint\.config\.mjs:3$/);
+});
+
+test('a TypeScript config is refused, not ignored', async () => {
+  const dir = createProject({ 'quicklint.config.ts': 'export default {};\n' });
+  await assert.rejects(loadConfig(dir), /quicklint\.config\.ts is not supported/);
+});
+
 test('loadConfig keeps projects apart and never hands out the defaults themselves', async () => {
   const a = createProject({ '.quicklintrc.json': '{ "prettier": { "semi": false } }' });
   const b = createProject({});
@@ -80,7 +122,7 @@ test('loadConfig keeps projects apart and never hands out the defaults themselve
 });
 
 test('loadConfig rejects broken and invalid config files', async () => {
-  const broken = createProject({ 'quicklint.config.mjs': 'export default {' });
+  const broken = createProject({ [CONFIG]: 'export default {' });
   const invalid = createProject({ '.quicklintrc.json': '{ "eslint": { "enabled": "yes" } }' });
   await assert.rejects(loadConfig(broken), /Could not load the quicklint config/);
   await assert.rejects(loadConfig(invalid), /eslint\.enabled must be true or false/);

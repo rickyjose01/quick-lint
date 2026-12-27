@@ -1,6 +1,8 @@
 /**
  * Configuration loader — uses cosmiconfig to find and merge quicklint config
  */
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { cosmiconfig } from 'cosmiconfig';
 import { deepMerge } from '../utils/merge.js';
@@ -25,6 +27,18 @@ export const CONFIG_FILES = [
   `.${MODULE_NAME}rc.cjs`,
 ];
 
+/** Names that look supported. Ignoring them would silently check against the defaults. */
+const UNSUPPORTED_FILES = ['ts', 'mts', 'cts'].map((ext) => `${MODULE_NAME}.config.${ext}`);
+
+function rejectUnsupportedConfig(cwd: string): void {
+  const name = UNSUPPORTED_FILES.find((file) => existsSync(path.join(cwd, file)));
+  if (name) {
+    throw new Error(
+      `${name} is not supported. Rename it to ${MODULE_NAME}.config.mjs and remove the types from it`,
+    );
+  }
+}
+
 const explorer = cosmiconfig(MODULE_NAME, {
   searchPlaces: [...CONFIG_FILES, PACKAGE_JSON],
 });
@@ -33,13 +47,16 @@ const cache = new Map<string, QuickLintConfig>();
 
 /**
  * Name of the file in `cwd` that holds the quicklint config, without loading it.
+ * Throws when there is only a config in a format that is not supported.
  */
 export async function findConfigFile(cwd: string): Promise<string | null> {
   for (const name of CONFIG_FILES) {
     if ((await readTextIfExists(path.join(cwd, name))) !== null) return name;
   }
   const pkg = await readTextIfExists(path.join(cwd, PACKAGE_JSON));
-  return pkg !== null && parseJsonObject(pkg)?.[MODULE_NAME] ? PACKAGE_JSON : null;
+  if (pkg !== null && parseJsonObject(pkg)?.[MODULE_NAME]) return PACKAGE_JSON;
+  rejectUnsupportedConfig(cwd);
+  return null;
 }
 
 /**
@@ -64,12 +81,37 @@ function resolveConfig(userConfig: unknown, filePath: string): QuickLintConfig {
   return mergeConfig(defaultConfig, userConfig as object);
 }
 
+/** Line of the error in a JavaScript config. Errors from `import()` do not say where it is. */
+function findErrorLine(filePath: string, error: Error): string | undefined {
+  if (error.name === 'SyntaxError') {
+    try {
+      execFileSync(process.execPath, ['--check', filePath], { stdio: 'pipe' });
+    } catch (failure) {
+      // The first line of the output is "<file>:<line>"
+      const output = String((failure as { stderr?: Buffer }).stderr);
+      return /^.*:(\d+)\r?\n/.exec(output)?.[1];
+    }
+  }
+  const frame = error.stack?.split('\n').find((line) => line.includes(path.basename(filePath)));
+  return frame && /:(\d+):\d+\)?$/.exec(frame.trim())?.[1];
+}
+
+export function describeConfigError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const { filepath } = error as { filepath?: string };
+  // Errors in JSON and YAML files already name the file
+  if (!filepath || error.message.includes(filepath)) return error.message;
+  const position = [filepath, findErrorLine(filepath, error)].filter(Boolean).join(':');
+  return `${error.message}\n  in ${position}`;
+}
+
 async function readConfig<T>(load: () => Promise<T>): Promise<T> {
   try {
     return await load();
   } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error);
-    throw new Error(`Could not load the quicklint config: ${reason}`, { cause: error });
+    throw new Error(`Could not load the quicklint config: ${describeConfigError(error)}`, {
+      cause: error,
+    });
   }
 }
 
@@ -88,6 +130,7 @@ export async function loadConfig(cwd: string = process.cwd()): Promise<QuickLint
   if (result && !result.isEmpty) {
     logger.notice(`Config loaded from ${result.filepath}`);
   } else {
+    rejectUnsupportedConfig(cwd);
     logger.notice('No config found — using defaults');
   }
 
