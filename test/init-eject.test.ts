@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { getMissingPeers } from '../src/cli/commands/init.js';
+import { getPackageInfo } from '../src/utils/package-info.js';
+import { createProject, exists, git, read, runCli, writeFiles } from './helpers.js';
+
+/** A project that needs nothing from the registry, so that `init` works offline. */
+function createHost(files: Record<string, string> = {}): string {
+  const dir = createProject({
+    'package.json': JSON.stringify({
+      name: 'host',
+      devDependencies: getPackageInfo().peerDependencies,
+    }),
+    'node_modules/quicklint-react/package.json': '{}',
+    ...files,
+  });
+  git(dir, 'init', '-q');
+  return dir;
+}
+
+test('missing peers are requested with their supported range', () => {
+  const peers = { eslint: '^9.7.0', husky: '^9.0.0' };
+  assert.deepEqual(getMissingPeers({ dependencies: { husky: '9' } }, peers), [
+    { name: 'eslint', spec: 'eslint@^9.7.0' },
+  ]);
+});
+
+test('init twice, then an eject preview, keeps everything the user wrote', () => {
+  const own = {
+    '.husky/pre-commit': 'npm run my-check\n',
+    'eslint.config.mjs': 'export default [];\n',
+    '.vscode/settings.json': '{\n  // mine\n  "editor.tabSize": 4\n}\n',
+  };
+  const dir = createHost(own);
+
+  for (let i = 0; i < 2; i++) {
+    const { status, stderr } = runCli(dir, 'init');
+    assert.equal(status, 0, stderr);
+  }
+  assert.equal(read(dir, '.husky/pre-commit'), 'npm run my-check\nnpx lint-staged\n');
+  assert.equal(read(dir, 'eslint.config.mjs'), own['eslint.config.mjs']);
+  assert.match(read(dir, '.vscode/settings.json'), /\/\/ mine/);
+
+  const preview = runCli(dir, 'eject', '--dry-run');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /Would remove \.lintstagedrc\.json/);
+  assert.match(preview.stdout, /Would remove quicklint\.config\.mjs/);
+  assert.match(preview.stdout, /Kept eslint\.config\.mjs/);
+  // The project already had every peer dependency, so none of them may be uninstalled
+  assert.doesNotMatch(preview.stdout, /• eslint/);
+  assert.ok(exists(dir, 'quicklint.config.mjs'));
+});
+
+test('init keeps an existing config in any supported format', () => {
+  const dir = createHost({ '.quicklintrc.json': '{ "husky": { "enabled": false } }' });
+  assert.equal(runCli(dir, 'init').status, 0);
+  assert.equal(exists(dir, 'quicklint.config.mjs'), false);
+  assert.equal(exists(dir, '.husky'), false);
+});
+
+test('init creates a .js config only in ES module packages', () => {
+  const dir = createHost();
+  const pkg = JSON.parse(read(dir, 'package.json'));
+  writeFiles(dir, { 'package.json': JSON.stringify({ ...pkg, type: 'module' }) });
+  assert.equal(runCli(dir, 'init').status, 0);
+  assert.ok(exists(dir, 'quicklint.config.js'));
+});

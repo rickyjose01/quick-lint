@@ -6,6 +6,8 @@ import type { QuickLintConfig, LintResult, FileResult } from '../types/index.js'
 import { logger } from '../utils/logger.js';
 import { getStagedFiles } from '../utils/git.js';
 
+const LINTABLE_FILE = /\.([cm]?[jt]s|[jt]sx)$/;
+
 /**
  * Build the TypeScript plugin configuration or just the parser.
  */
@@ -189,7 +191,7 @@ export async function runEslint(
   if (options.files && options.files.length > 0) {
     patterns = options.files;
   } else if (options.staged) {
-    patterns = await getStagedFiles();
+    patterns = getStagedFiles().filter((file) => LINTABLE_FILE.test(file));
     if (patterns.length === 0) {
       logger.info('No staged files to lint');
       return {

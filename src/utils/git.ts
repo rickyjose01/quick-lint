@@ -4,67 +4,64 @@
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as os from 'node:os';
 
-/**
- * Returns a sanitized PATH containing only fixed, system-owned directories.
- * This prevents PATH injection attacks when spawning child processes.
- */
-function getSafePath(): string {
-  const sep = path.delimiter;
-  if (os.platform() === 'win32') {
-    const systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows';
+/** System-owned directories where git is normally installed. These are searched first. */
+function getSystemDirs(): string[] {
+  if (process.platform === 'win32') {
     return [
-      path.join(systemRoot, 'System32'),
-      systemRoot,
-      path.join(systemRoot, 'System32', 'Wbem'),
-      path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0'),
+      path.join(process.env['ProgramFiles'] ?? 'C:\\Program Files', 'Git', 'cmd'),
       'C:\\Program Files\\Git\\cmd',
-    ].join(sep);
+    ];
   }
-  return ['/usr/local/bin', '/usr/bin', '/bin'].join(sep);
+  return ['/usr/local/bin', '/usr/bin', '/bin', '/opt/homebrew/bin'];
 }
 
 /**
- * Finds the absolute path to the git executable within the safe directories.
- * Throws if git cannot be found in any safe directory.
+ * Directories from PATH. Relative entries and entries inside the project are skipped, so that
+ * a repository cannot supply its own `git` executable.
  */
+function getPathDirs(): string[] {
+  const cwd = process.cwd();
+  return (process.env['PATH'] ?? '').split(path.delimiter).filter((dir) => {
+    if (!path.isAbsolute(dir)) return false;
+    const relative = path.relative(cwd, dir);
+    return relative.startsWith('..') || path.isAbsolute(relative);
+  });
+}
+
+let gitExecutable: string | undefined;
+
 function findGitExecutable(): string {
-  const safeDirs = getSafePath().split(path.delimiter);
-  const candidates = os.platform() === 'win32' ? ['git.exe', 'git.cmd'] : ['git'];
-  for (const dir of safeDirs) {
-    for (const name of candidates) {
-      const fullPath = path.join(dir, name);
-      if (fs.existsSync(fullPath)) {
-        return fullPath;
-      }
-    }
-  }
-  throw new Error('git executable not found in safe PATH directories');
+  if (gitExecutable) return gitExecutable;
+  const name = process.platform === 'win32' ? 'git.exe' : 'git';
+  gitExecutable = [...getSystemDirs(), ...getPathDirs()]
+    .map((dir) => path.join(dir, name))
+    .find((candidate) => fs.existsSync(candidate));
+  if (!gitExecutable) throw new Error('git was not found. Install git and make sure it is in PATH');
+  return gitExecutable;
+}
+
+/** Run git in the current directory and return its output. Throws when git fails. */
+export function runGit(args: string[]): string {
+  return execFileSync(findGitExecutable(), args, {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    maxBuffer: 64 * 1024 * 1024,
+  });
 }
 
 /**
- * Get staged JS/TS files from git.
+ * Get the staged files below the current directory, relative to it.
+ * Throws when git fails, so that a broken setup is not mistaken for "nothing staged".
  */
-export async function getStagedFiles(): Promise<string[]> {
+export function getStagedFiles(): string[] {
   try {
-    const gitPath = findGitExecutable();
-    const safeEnv = Object.fromEntries(
-      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH'),
-    );
-    const output = execFileSync(
-      gitPath,
-      ['diff', '--cached', '--name-only', '--diff-filter=ACMR'],
-      {
-        encoding: 'utf8',
-        env: { ...safeEnv, PATH: getSafePath() },
-      },
-    );
-    return output
-      .trim()
-      .split('\n')
-      .filter((f) => /\.(js|jsx|ts|tsx|mjs|cjs)$/.test(f));
-  } catch {
-    return [];
+    return runGit(['diff', '--cached', '--name-only', '--relative', '-z', '--diff-filter=ACMR'])
+      .split('\0')
+      .filter(Boolean);
+  } catch (error) {
+    const stderr = (error as { stderr?: string }).stderr?.trim();
+    const reason = stderr || (error instanceof Error ? error.message : String(error));
+    throw new Error(`Could not list staged files: ${reason}`);
   }
 }

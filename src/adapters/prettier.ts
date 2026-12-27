@@ -167,8 +167,9 @@ async function resolveFilesToFormat(
     return options.files.map((f) => path.resolve(cwd, f));
   }
   if (options.staged) {
-    const staged = await getStagedFiles();
-    return staged.map((f) => path.resolve(cwd, f));
+    return getStagedFiles()
+      .filter((f) => isFormattableFile(path.basename(f)))
+      .map((f) => path.resolve(cwd, f));
   }
   return getFormattableFiles(cwd);
 }
