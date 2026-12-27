@@ -58,6 +58,6 @@ In beta. Until the final release, install it with `npm install --save-dev quickl
 
 1. Install version 2.
 2. If you override an array, such as a lint-staged command list, add back any defaults you still want.
-3. Run `npx quicklint init` and commit `.quicklint-state.json`.
+3. Run `npx quicklint init` and commit `.quicklint-state.json`. This also updates the commands in `.lintstagedrc.json`, unless you edited that file.
 4. If `.husky/pre-commit` has an `npm test` line that you did not add, delete it. It came from 1.x.
 5. Run `npx quicklint check` and fix any new issues.
