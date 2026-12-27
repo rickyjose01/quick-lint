@@ -46,6 +46,51 @@ test('.jsx files are linted without TypeScript support', async () => {
   assert.deepEqual(lintedFiles(dir, result.files), ['b.jsx']);
 });
 
+test('files in .gitignore are not linted, unless the config includes them', async () => {
+  const dir = enterProject({
+    '.gitignore': '/out/\nstorybook-static\n',
+    'out/a.js': BAD,
+    'packages/x/storybook-static/b.js': BAD,
+    'src/out/c.js': BAD,
+  });
+  const result = await runEslint(defaultConfig);
+  assert.deepEqual(lintedFiles(dir, result.files), ['src/out/c.js']);
+
+  const config = configWith({ eslint: { ignorePatterns: ['!out/'] } });
+  assert.deepEqual(lintedFiles(dir, (await runEslint(config)).files), ['out/a.js', 'src/out/c.js']);
+});
+
+test('require() is allowed in CommonJS files and for assets', async () => {
+  const dir = enterProject({
+    'server.js': "const fs = require('node:fs');\nmodule.exports = fs;\n",
+    'tool.cjs': "module.exports = require('node:os');\n",
+    'Logo.tsx': "export const logo: unknown = require('../assets/logo.png');\n",
+    'bad.ts': "export const fs: unknown = require('node:fs');\n",
+  });
+  const result = await runEslint(defaultConfig);
+  assert.deepEqual(lintedFiles(dir, result.files), ['bad.ts']);
+});
+
+test('undefined variables are reported in JavaScript', async () => {
+  const dir = enterProject({
+    'a.js': 'export const total = taxRat + 1;\n',
+    'b.jsx': 'export const B = () => <Missing />;\n',
+    'c.ts': 'export const c: NodeJS.Platform = missingInTypeScript;\n',
+    'ok.js': 'export default [process.env, window, require, __DEV__, gtag];\n',
+    'ok.test.js': "it('x', () => expect(vi.fn()).toBe(jest.fn()));\n",
+    'tests/data.json': '{}',
+    'tsconfig.test.json': '{}',
+    'e2e/ok.cy.js': "it('x', () => cy.visit('/'));\n",
+  });
+  const config = configWith({ eslint: { globals: { gtag: 'readonly' } } });
+  const { files } = await runEslint(config);
+  assert.ok(!files.some(({ filePath }) => filePath.endsWith('.json')));
+  const undefinedNames = files.filter(({ messages }) =>
+    messages.some(({ ruleId }) => ruleId?.endsWith('no-undef')),
+  );
+  assert.deepEqual(lintedFiles(dir, undefinedNames), ['a.js', 'b.jsx']);
+});
+
 test('nothing to lint is fine, a misspelled file name is not', async () => {
   enterProject({ 'README.md': '# Hi\n', 'dist/a.js': BAD });
   assert.equal((await runEslint(defaultConfig)).success, true);
@@ -111,4 +156,7 @@ test('Sonar issues are categorised and counted', () => {
     totalIssues: 2,
   });
   assert.equal(report.files[0].issues[0].severity, 'critical');
+
+  const absolute = { ...sonar, files: [{ ...sonar.files[0], filePath: path.resolve('src/a.js') }] };
+  assert.equal(buildSonarReport(absolute).files[0].filePath, 'src/a.js');
 });

@@ -89,6 +89,18 @@ test('generated files follow config changes and are removed again', async () => 
   }
 });
 
+test('the reports are added to an existing .gitignore section', async () => {
+  const section = 'node_modules\n\n# quicklint generated\n# eslint.config.mjs\n';
+  const dir = enterProject({ '.gitignore': section });
+  const config = configWith({ sonarqube: { report: { outputDir: './docs/quality' } } });
+  await emitIdeConfigs(config);
+  await emitIdeConfigs(config);
+  assert.equal(
+    read(dir, '.gitignore'),
+    section.replace('generated\n', 'generated\n/docs/quality/sonarqube-report.*\n'),
+  );
+});
+
 test('generated files pass the format check', async () => {
   enterProject({});
   await emitIdeConfigs(defaultConfig);

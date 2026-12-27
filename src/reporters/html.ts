@@ -41,11 +41,6 @@ function typeBadge(type: SonarIssue['type']): string {
 }
 
 function generateFileSection(file: SonarFileReport): string {
-  const relPath = file.filePath
-    .replace(`${process.cwd()}/`, '')
-    .replace(`${process.cwd()}\\`, '')
-    .replace(/\\/g, '/');
-
   const issueRows = file.issues
     .map(
       (issue) => `
@@ -63,7 +58,7 @@ function generateFileSection(file: SonarFileReport): string {
   return `
     <div class="file-section">
       <div class="file-header" onclick="this.parentElement.classList.toggle('collapsed')">
-        <span class="file-path">📄 ${escapeHtml(relPath)}</span>
+        <span class="file-path">📄 ${escapeHtml(file.filePath)}</span>
         <span class="issue-count">${file.issues.length} issue${file.issues.length !== 1 ? 's' : ''}</span>
       </div>
       <table class="issues-table">

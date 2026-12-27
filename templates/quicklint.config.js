@@ -4,7 +4,7 @@
 // ⚠️ NOTE: If you change Prettier, Husky, lint-staged, or IDE configs below, you MUST run
 // `npx quicklint init` again for the changes to synchronize with your project.
 
-/** @type {import('quicklint-react').QuickLintConfig} */
+/** @type {import('quicklint-react').QuickLintUserConfig} */
 export default {
   // ESLint configuration
   eslint: {
@@ -20,6 +20,8 @@ export default {
     },
     // Added to the defaults: node_modules, dist, build, .next, coverage and *.min.js
     ignorePatterns: [],
+    // Global variables that are not imported, for example: { gtag: 'readonly' }
+    globals: {},
   },
 
   // Prettier configuration
@@ -59,8 +61,8 @@ export default {
   husky: {
     enabled: true,
     hooks: {
-      'pre-commit': 'npx lint-staged',
-      'commit-msg': 'npx quicklint commitlint --edit "$1"',
+      'pre-commit': 'lint-staged',
+      'commit-msg': 'quicklint commitlint --edit "$1"',
     },
   },
 

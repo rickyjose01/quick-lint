@@ -9,15 +9,19 @@ import { adoptLegacyLintStaged, setupLintStaged } from '../../adapters/lint-stag
 import { emitIdeConfigs } from '../../ide/config-emitter.js';
 import { parseJsonObject, readTextIfExists } from '../../utils/json-file.js';
 import { logger } from '../../utils/logger.js';
-import { runNpm } from '../../utils/npm.js';
 import {
   getPackageInfo,
   PACKAGE_NAME,
   PACKAGE_ROOT,
   type PackageInfo,
 } from '../../utils/package-info.js';
+import {
+  detectPackageManager,
+  formatCommand,
+  runPackageManager,
+} from '../../utils/package-manager.js';
 import { withSpinner } from '../../utils/spinner.js';
-import { readState, updateState } from '../../utils/state.js';
+import { formatState, readState, updateState } from '../../utils/state.js';
 import chalk from 'chalk';
 
 interface HostPackage {
@@ -50,57 +54,65 @@ export function getMissingPeers(
     .map(([name, range]) => ({ name, spec: `${name}@${devDependencies[name] ?? range}` }));
 }
 
-function npmInstall(cwd: string, specs: string[]): boolean {
+async function installPackages(cwd: string, specs: string[]): Promise<boolean> {
+  const manager = await detectPackageManager(cwd);
+  const args = [...manager.add, ...specs];
   try {
-    runNpm(cwd, ['install', '--save-dev', ...specs], 'pipe');
+    runPackageManager(cwd, manager, args, 'pipe');
     return true;
   } catch (error) {
-    const { stderr } = error as { stderr?: Buffer };
-    if (stderr?.length) logger.error(stderr.toString().trim());
+    // pnpm writes its errors to stdout
+    const { stdout, stderr } = error as { stdout?: Buffer; stderr?: Buffer };
+    const output = [stdout, stderr].map((text) => text?.toString().trim()).filter(Boolean);
+    if (output.length > 0) logger.error(output.join('\n'));
     logger.warn('Some packages could not be installed automatically');
-    const quoted = specs.map((spec) => JSON.stringify(spec)).join(' ');
-    logger.info(`Try manually: npm install --save-dev ${quoted}`);
+    logger.info(`Try manually: ${formatCommand(manager, args)}`);
     return false;
   }
 }
 
 /**
  * Install the peer dependencies that are missing from the host project's package.json.
+ *
+ * @returns whether everything is installed
  */
-async function installMissingPeers(cwd: string): Promise<void> {
+async function installMissingPeers(cwd: string): Promise<boolean> {
   const missing = getMissingPeers(await readHostPackage(cwd), getPackageInfo());
   if (missing.length === 0) {
     logger.success('All required packages are already in package.json');
-    return;
+    return true;
   }
 
   const names = missing.map(({ name }) => name);
   logger.info(`Installing ${missing.length} missing package(s): ${names.join(', ')}`);
   const specs = missing.map(({ spec }) => spec);
-  if (!npmInstall(cwd, specs)) return;
+  if (!(await installPackages(cwd, specs))) return false;
 
   // Remembered so that `eject` only uninstalls what `init` installed
   await updateState(cwd, (state) => {
     state.installedPackages = [...new Set([...state.installedPackages, ...names])];
   });
   logger.success(`Installed ${missing.length} package(s)`);
+  return true;
 }
 
 /**
  * Ensure quicklint itself is installed in the project's node_modules.
  * This is required for the eslint.config.mjs proxy to resolve imports.
+ *
+ * @returns whether it is installed
  */
-async function ensureQuickLintInstalled(cwd: string): Promise<void> {
+async function ensureQuickLintInstalled(cwd: string): Promise<boolean> {
   try {
     await fs.access(path.join(cwd, 'node_modules', PACKAGE_NAME));
-    return;
+    return true;
   } catch {
     // Not installed yet
   }
   logger.info('Installing quicklint as a dev dependency...');
-  if (npmInstall(cwd, [`${PACKAGE_NAME}@^${getPackageInfo().version}`])) {
-    logger.success('Installed quicklint');
-  }
+  if (!(await installPackages(cwd, [`${PACKAGE_NAME}@^${getPackageInfo().version}`]))) return false;
+  logger.success('Installed quicklint');
+  return true;
 }
 
 async function createConfigFile(cwd: string, host: HostPackage): Promise<void> {
@@ -140,10 +152,18 @@ export async function initCommand(): Promise<void> {
   }
 
   // 4. Ensure quicklint itself is installed (required for IDE proxy)
-  await withSpinner('Ensuring quicklint is installed', async () => ensureQuickLintInstalled(cwd));
+  const isInstalled = await withSpinner(
+    'Ensuring quicklint is installed',
+    async () => ensureQuickLintInstalled(cwd),
+    Boolean,
+  );
 
   // 5. Install missing peer dependencies
-  await withSpinner('Checking and installing dependencies', async () => installMissingPeers(cwd));
+  const hasPeers = await withSpinner(
+    'Checking and installing dependencies',
+    async () => installMissingPeers(cwd),
+    Boolean,
+  );
 
   // 6. Set up Husky hooks and lint-staged
   await withSpinner('Setting up git hooks and lint tools', async () => {
@@ -153,8 +173,16 @@ export async function initCommand(): Promise<void> {
 
   // 7. Generate IDE config files
   await withSpinner('Configuring IDE integration', async () => emitIdeConfigs(config));
+  await formatState(cwd, config);
 
-  printNextSteps(existingConfig ?? 'your quicklint config file');
+  if (isInstalled && hasPeers) {
+    printNextSteps(existingConfig ?? 'your quicklint config file');
+    return;
+  }
+  logger.blank();
+  logger.error('The setup is not complete, because packages could not be installed (see above).');
+  logger.info(`Install them, then run ${chalk.bold('npx quicklint init')} again.`);
+  process.exitCode = 1;
 }
 
 function printNextSteps(configFile: string): void {

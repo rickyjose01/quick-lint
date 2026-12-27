@@ -7,7 +7,8 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { parseJsonObject, readTextIfExists } from './json-file.js';
+import type { QuickLintConfig } from '../types/index.js';
+import { parseJsonObject, readTextIfExists, stringifyJson } from './json-file.js';
 
 export const STATE_FILE = '.quicklint-state.json';
 
@@ -47,6 +48,13 @@ export async function updateState(
   const text = `${JSON.stringify(state, null, 2)}\n`;
   await fs.writeFile(path.join(cwd, STATE_FILE), text, 'utf8');
   return state;
+}
+
+/** Format the state file, so that running Prettier on the project does not report it. */
+export async function formatState(cwd: string, config: QuickLintConfig): Promise<void> {
+  const state = await readState(cwd);
+  if (!state) return;
+  await fs.writeFile(path.join(cwd, STATE_FILE), await stringifyJson(state, config), 'utf8');
 }
 
 /** Fingerprint of a JSON value. Whitespace and comments in the file do not matter. */

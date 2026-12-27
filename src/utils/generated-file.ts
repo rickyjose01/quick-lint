@@ -25,17 +25,18 @@ async function getOwnership(cwd: string, name: string, expected: unknown): Promi
   return actual === recorded || actual === fingerprint(expected) ? 'generated' : 'user';
 }
 
+/** @returns whether the file was written. A file of the user is kept. */
 export async function writeGeneratedJson(
   cwd: string,
   name: string,
   value: unknown,
   config: QuickLintConfig,
-): Promise<void> {
+): Promise<boolean> {
   if ((await getOwnership(cwd, name, value)) === 'user') {
     logger.warn(
       `Kept your existing ${name}. To let quicklint manage it, delete it and re-run init`,
     );
-    return;
+    return false;
   }
 
   await fs.writeFile(path.join(cwd, name), await stringifyJson(value, config), 'utf8');
@@ -44,6 +45,7 @@ export async function writeGeneratedJson(
     state.files[name] = fingerprint(JSON.parse(JSON.stringify(value)));
   });
   logger.success(`Wrote ${name}`);
+  return true;
 }
 
 export async function removeGeneratedJson(

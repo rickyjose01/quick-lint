@@ -20,6 +20,8 @@ npm install quicklint-react --save-dev
 npx quicklint init
 ```
 
+With another package manager, use `pnpm add -D`, `yarn add -D` or `bun add -d` instead. `init` uses the same package manager for everything else it installs.
+
 That's it. Your project now has:
 
 - ✅ ESLint with React + TypeScript + SonarJS rules
@@ -64,13 +66,15 @@ npx quicklint report
 | `quicklint init`                     | Scaffold config file, install deps, set up hooks & IDE |
 | `quicklint lint`                     | Run ESLint + SonarJS analysis                          |
 | `quicklint lint --fix`               | Auto-fix lint issues                                   |
-| `quicklint lint [files...]`          | Lint specific files                                    |
+| `quicklint lint [files...]`          | Lint specific files or folders                         |
 | `quicklint lint --staged`            | Only lint staged files (for pre-commit hooks)          |
+| `quicklint lint --max-warnings <n>`  | Fail when there are more than `n` warnings             |
 | `quicklint format`                   | Format all files with Prettier                         |
-| `quicklint format [files...]`        | Format specific files                                  |
+| `quicklint format [files...]`        | Format specific files or folders                       |
 | `quicklint format --staged`          | Only format staged files                               |
 | `quicklint format --check`           | Check formatting without writing                       |
 | `quicklint check`                    | Run all quality checks (lint + format + SonarQube)     |
+| `quicklint check --max-warnings <n>` | Same, and fail when there are more than `n` warnings   |
 | `quicklint report`                   | Generate SonarQube-style HTML report                   |
 | `quicklint report -f json`           | Generate JSON report                                   |
 | `quicklint report -f both`           | Generate both HTML and JSON                            |
@@ -84,7 +88,7 @@ npx quicklint report
 quicklint works out of the box with **zero configuration**. If you need to customize, edit the config file that `init` created (`quicklint.config.js`, or `quicklint.config.mjs` if your package is not an ES module):
 
 ```js
-/** @type {import('quicklint-react').QuickLintConfig} */
+/** @type {import('quicklint-react').QuickLintUserConfig} */
 export default {
   eslint: {
     enabled: true,
@@ -94,6 +98,7 @@ export default {
       'no-console': 'warn',
     },
     ignorePatterns: ['**/generated/'], // added to the defaults (node_modules, dist, ...)
+    globals: { gtag: 'readonly' }, // variables that exist without an import
   },
 
   prettier: {
@@ -125,8 +130,8 @@ export default {
   husky: {
     enabled: true,
     hooks: {
-      'pre-commit': 'npx lint-staged',
-      'commit-msg': 'npx quicklint commitlint --edit "$1"',
+      'pre-commit': 'lint-staged',
+      'commit-msg': 'quicklint commitlint --edit "$1"',
     },
   },
 
@@ -136,6 +141,8 @@ export default {
     config: {
       '*.{js,jsx,ts,tsx}': ['quicklint lint --fix', 'quicklint format'],
       '*.{json,md,html,yml,yaml}': ['quicklint format'],
+      '*.{mjs,cjs,mts,cts}': ['quicklint lint --fix', 'quicklint format'],
+      '*.{css,scss,less,jsonc,mdx,htm,graphql,gql}': ['quicklint format'],
     },
   },
 
@@ -149,7 +156,9 @@ Only specify what you want to override — everything else uses production-ready
 
 If the config is invalid, every command stops with an error that names the option.
 
-`quicklint format` also respects `.prettierignore` and `.gitignore`.
+The config file must be JavaScript, JSON or YAML. `quicklint.config.ts` is not supported.
+
+`quicklint lint` and `quicklint format` skip files listed in `.gitignore`. `quicklint format` also respects `.prettierignore`.
 
 > ⚠️ **After changing Prettier, Husky, lint-staged, or IDE settings** in your quicklint config, you **must** run `npx quicklint init` again to synchronize the generated config files with your project.
 
@@ -167,6 +176,8 @@ When you run `quicklint init`, it generates thin proxy config files and configur
 | `.prettierrc.json`        | Prettier options for the editor extension         |
 | `.vscode/settings.json`   | Enables format-on-save, ESLint flat config        |
 | `.vscode/extensions.json` | Recommends ESLint + Prettier extensions           |
+
+If you already have a Prettier config, move its options to `prettier` in your quicklint config: `quicklint format` does not read `.prettierrc` files.
 
 Your own files are never overwritten: `init` keeps existing config files, and only adds missing entries to `.vscode/` files and git hooks. What it created is recorded in `.quicklint-state.json`. Commit that file, because `eject` uses it.
 
@@ -287,6 +298,11 @@ The [changelog](https://github.com/rickyjose01/quick-lint/blob/main/CHANGELOG.md
 
 - Node.js >= 18.18
 - Git (for Husky hooks)
+- ESLint 9. ESLint 10 is not supported yet, because `eslint-plugin-react` and `eslint-plugin-jsx-a11y` do not support it. Create React App 5 needs ESLint 8, so quicklint cannot be installed next to it.
+
+### Projects in a subfolder of a git repository
+
+Husky sets up hooks for a whole repository. If your `package.json` is in a subfolder such as `web/`, `init` creates the hooks but does not activate them, and prints the `prepare` script that does. Run it once with `npm run prepare`. The hooks then run for every commit in the repository.
 
 ---
 

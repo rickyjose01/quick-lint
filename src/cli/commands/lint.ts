@@ -6,6 +6,7 @@ import { loadConfig } from '../../config/loader.js';
 import { runEslint } from '../../adapters/eslint.js';
 import { isSonarRule } from '../../adapters/sonarqube.js';
 import { logger } from '../../utils/logger.js';
+import { exceedsMaxWarnings } from '../../utils/max-warnings.js';
 import { withSpinner } from '../../utils/spinner.js';
 import type { FileResult } from '../../types/index.js';
 import chalk from 'chalk';
@@ -88,6 +89,7 @@ export async function lintCommand(options: {
   fix?: boolean;
   staged?: boolean;
   files?: string[];
+  maxWarnings?: number;
 }): Promise<void> {
   const config = await loadConfig();
 
@@ -142,7 +144,8 @@ export async function lintCommand(options: {
     logger.blank();
   }
 
-  if (!result.success) {
+  const hasTooManyWarnings = exceedsMaxWarnings(result.warningCount, options.maxWarnings);
+  if (!result.success || hasTooManyWarnings) {
     process.exitCode = 1;
   }
 }

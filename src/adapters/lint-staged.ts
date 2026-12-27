@@ -7,9 +7,17 @@ import type { LintStagedConfig, QuickLintConfig } from '../types/index.js';
 import { removeGeneratedJson, writeGeneratedJson } from '../utils/generated-file.js';
 import { parseJsonObject, readTextIfExists } from '../utils/json-file.js';
 import { logger } from '../utils/logger.js';
+import { findOwnConfig } from '../utils/own-config.js';
 import { fingerprint, readState, updateState } from '../utils/state.js';
 
 const CONFIG_FILE = '.lintstagedrc.json';
+
+/** Config files that lint-staged reads, besides the generated one. */
+const OTHER_CONFIGS = [
+  '.lintstagedrc',
+  ...['yaml', 'yml', 'js', 'mjs', 'cjs', 'ts', 'mts', 'cts'].map((ext) => `.lintstagedrc.${ext}`),
+  ...['js', 'mjs', 'cjs', 'ts', 'mts', 'cts'].map((ext) => `lint-staged.config.${ext}`),
+];
 
 type Commands = LintStagedConfig['config'];
 
@@ -28,7 +36,20 @@ export async function setupLintStaged(config: QuickLintConfig): Promise<void> {
     await removeLintStaged(config);
     return;
   }
-  await writeGeneratedJson(process.cwd(), CONFIG_FILE, config.lintStaged.config, config);
+  const cwd = process.cwd();
+  const own = await findOwnConfig(cwd, OTHER_CONFIGS, 'lint-staged');
+  if (own && (await readTextIfExists(path.join(cwd, CONFIG_FILE))) === null) {
+    logger.warn(
+      `Kept your own lint-staged config in ${own}. To check commits with quicklint, add "quicklint lint --fix" and "quicklint format" to it`,
+    );
+    return;
+  }
+  if (own) {
+    logger.warn(
+      `lint-staged is configured in both ${own} and ${CONFIG_FILE}, but uses only one of them. Keep one`,
+    );
+  }
+  await writeGeneratedJson(cwd, CONFIG_FILE, config.lintStaged.config, config);
 }
 
 /**
@@ -38,13 +59,11 @@ export async function setupLintStaged(config: QuickLintConfig): Promise<void> {
 function legacyCommands(config: QuickLintConfig): Commands {
   const commands: Commands = { ...LEGACY_DEFAULTS };
   for (const [glob, value] of Object.entries(config.lintStaged.config)) {
+    const current = defaultConfig.lintStaged.config[glob];
+    if (current && fingerprint(value) === fingerprint(current)) continue;
     const legacy = LEGACY_DEFAULTS[glob];
-    if (!legacy) {
-      commands[glob] = value;
-    } else if (fingerprint(value) !== fingerprint(defaultConfig.lintStaged.config[glob])) {
-      commands[glob] =
-        Array.isArray(legacy) && Array.isArray(value) ? [...new Set([...legacy, ...value])] : value;
-    }
+    commands[glob] =
+      Array.isArray(legacy) && Array.isArray(value) ? [...new Set([...legacy, ...value])] : value;
   }
   return commands;
 }

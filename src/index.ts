@@ -28,6 +28,7 @@ export { writeJsonReport } from './reporters/json.js';
 // Types
 export type {
   QuickLintConfig,
+  QuickLintUserConfig,
   EslintConfig,
   PrettierConfig,
   CommitlintConfig,

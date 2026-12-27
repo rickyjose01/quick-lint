@@ -1,7 +1,7 @@
 /**
  * quicklint CLI — main entry point
  */
-import { Command, Option } from 'commander';
+import { Command, InvalidArgumentError, Option } from 'commander';
 import chalk from 'chalk';
 import { initCommand } from './commands/init.js';
 import { lintCommand } from './commands/lint.js';
@@ -12,6 +12,16 @@ import { ejectCommand } from './commands/eject.js';
 import { commitlintCommand } from './commands/commitlint.js';
 import { logger } from '../utils/logger.js';
 import { getPackageInfo } from '../utils/package-info.js';
+
+function parseCount(value: string): number {
+  if (!/^\d+$/.test(value)) throw new InvalidArgumentError('It must be 0 or a positive number.');
+  return Number(value);
+}
+
+const createMaxWarningsOption = (): Option =>
+  new Option('--max-warnings <count>', 'Fail when there are more warnings than this').argParser(
+    parseCount,
+  );
 
 const program = new Command();
 
@@ -32,9 +42,11 @@ program
   .description('Run ESLint + SonarJS analysis')
   .option('--fix', 'Automatically fix problems')
   .option('--staged', 'Only lint staged files')
+  .addOption(createMaxWarningsOption())
   .argument('[files...]', 'Specific files to lint')
-  .action(async (files: string[], options: { fix?: boolean; staged?: boolean }) =>
-    lintCommand({ ...options, files }),
+  .action(
+    async (files: string[], options: { fix?: boolean; staged?: boolean; maxWarnings?: number }) =>
+      lintCommand({ ...options, files }),
   );
 
 program
@@ -50,7 +62,8 @@ program
 program
   .command('check')
   .description('Run all quality checks (lint + format check + SonarQube)')
-  .action(async () => checkCommand());
+  .addOption(createMaxWarningsOption())
+  .action(async (options: { maxWarnings?: number }) => checkCommand(options));
 
 program
   .command('report')

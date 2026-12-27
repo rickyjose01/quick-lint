@@ -50,6 +50,29 @@ export function runGit(args: string[]): string {
   });
 }
 
+/** Read a git option. Returns `undefined` when it is not set, or when git is not available. */
+export function getGitConfig(key: string): string | undefined {
+  try {
+    return runGit(['config', '--get', key]).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Root folder of the repository, or `undefined` outside of one. */
+export function getGitRoot(): string | undefined {
+  try {
+    return runGit(['rev-parse', '--show-toplevel']).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether git replaces LF by CRLF on checkout, and CRLF by LF on commit. */
+export function convertsLineEndings(): boolean {
+  return getGitConfig('core.autocrlf') === 'true';
+}
+
 /**
  * Get the staged files below the current directory, relative to it.
  * Throws when git fails, so that a broken setup is not mistaken for "nothing staged".

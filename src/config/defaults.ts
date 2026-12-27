@@ -7,6 +7,7 @@
  */
 import type { QuickLintConfig } from '../types/index.js';
 
+const FORMAT = 'quicklint format';
 export const defaultConfig: QuickLintConfig = {
   eslint: {
     enabled: true,
@@ -65,6 +66,7 @@ export const defaultConfig: QuickLintConfig = {
       '**/coverage/',
       '**/*.min.js',
     ],
+    globals: {},
     react: true,
     typescript: true,
   },
@@ -107,16 +109,19 @@ export const defaultConfig: QuickLintConfig = {
     concurrent: true,
     config: {
       // quicklint's own commands follow this config even without generated IDE files
-      '*.{js,jsx,ts,tsx}': ['quicklint lint --fix', 'quicklint format'],
-      '*.{json,md,html,yml,yaml}': ['quicklint format'],
+      '*.{js,jsx,ts,tsx}': ['quicklint lint --fix', FORMAT],
+      '*.{json,md,html,yml,yaml}': [FORMAT],
+      // Separate, so that configs that replace one of the patterns above keep working
+      '*.{mjs,cjs,mts,cts}': ['quicklint lint --fix', FORMAT],
+      '*.{css,scss,less,jsonc,mdx,htm,graphql,gql}': [FORMAT],
     },
   },
 
   husky: {
     enabled: true,
     hooks: {
-      'pre-commit': 'npx lint-staged',
-      'commit-msg': 'npx quicklint commitlint --edit "$1"',
+      'pre-commit': 'lint-staged',
+      'commit-msg': 'quicklint commitlint --edit "$1"',
     },
   },
 

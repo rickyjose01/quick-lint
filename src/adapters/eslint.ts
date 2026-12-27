@@ -1,12 +1,127 @@
 /**
  * ESLint adapter — runs ESLint with the resolved config via Node.js API
  */
-import { ESLint, Linter } from 'eslint';
+import { existsSync } from 'node:fs';
+import * as path from 'node:path';
+import type { Linter } from 'eslint';
 import type { QuickLintConfig, LintResult, FileResult } from '../types/index.js';
 import { logger } from '../utils/logger.js';
 import { getStagedFiles } from '../utils/git.js';
+import { findSimilar } from '../utils/similarity.js';
 
 const LINTABLE_FILE = /\.([cm]?[jt]s|[jt]sx)$/;
+
+/** Images, fonts and media. React Native loads them with `require()`. */
+const ASSET_IMPORT =
+  '\\.(?:png|jpe?g|gif|webp|avif|svg|bmp|ico|ttf|otf|woff2?|mp3|mp4|m4a|wav|mov|webm)$';
+
+/** `require()` is normal in CommonJS files, and is how React Native loads assets. */
+const REQUIRE_CONFIG: Linter.Config[] = [
+  {
+    files: ['**/*.{js,jsx,cjs}'],
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
+  {
+    files: ['**/*.{ts,tsx}'],
+    rules: { '@typescript-eslint/no-require-imports': ['error', { allow: [ASSET_IMPORT] }] },
+  },
+];
+
+const JS = '{js,jsx,mjs,cjs}';
+const JS_FILES = [`**/*.${JS}`];
+// ESLint lints everything that a pattern matches, so these must not match data files
+const TEST_FILES = [
+  `**/*.{test,spec}.${JS}`,
+  `**/{__tests__,__mocks__,test,tests}/**/*.${JS}`,
+  `**/{jest,vitest}[.-]setup.${JS}`,
+  `**/setupTests.${JS}`,
+];
+const CYPRESS_FILES = [`**/*.cy.${JS}`, `**/cypress/**/*.${JS}`];
+
+/**
+ * Report undefined variables in JavaScript. TypeScript finds them itself.
+ *
+ * It is not known where a file runs, so the globals of browsers and Node.js are all accepted.
+ */
+async function buildUndefinedVariablesConfig(config: QuickLintConfig): Promise<Linter.Config[]> {
+  if (!config.eslint.enabled) return [];
+  const { default: globals } = await import('globals');
+  const configs: Linter.Config[] = [
+    {
+      files: JS_FILES,
+      languageOptions: {
+        globals: { ...globals.node, ...globals.serviceworker, __DEV__: 'readonly' },
+      },
+      rules: { 'no-undef': 'error' },
+    },
+    {
+      files: TEST_FILES,
+      languageOptions: { globals: { ...globals.jest, ...globals.vitest, ...globals.mocha } },
+    },
+    {
+      files: CYPRESS_FILES,
+      languageOptions: {
+        globals: {
+          ...globals.mocha,
+          cy: 'readonly',
+          Cypress: 'readonly',
+          expect: 'readonly',
+          assert: 'readonly',
+        },
+      },
+    },
+    { languageOptions: { globals: config.eslint.globals } },
+  ];
+  if (config.eslint.react) {
+    configs.push({ files: JS_FILES, rules: { 'react/jsx-no-undef': 'error' } });
+  }
+  return configs;
+}
+
+/** Rule names in the config that do not exist. ESLint itself accepts them when they are "off". */
+async function warnAboutUnknownRules(
+  config: QuickLintConfig,
+  flatConfig: Linter.Config[],
+): Promise<void> {
+  const { builtinRules } = await import('eslint/use-at-your-own-risk');
+  const known = [...builtinRules.keys()];
+  const prefixes = new Set<string>();
+  for (const { plugins } of flatConfig) {
+    for (const [prefix, plugin] of Object.entries(plugins ?? {})) {
+      prefixes.add(prefix);
+      known.push(...Object.keys(plugin.rules ?? {}).map((name) => `${prefix}/${name}`));
+    }
+  }
+
+  const names = [
+    ...Object.keys(config.eslint.rules),
+    ...Object.keys(config.sonarqube.rules).map((name) =>
+      name.startsWith('sonarjs/') ? name : `sonarjs/${name}`,
+    ),
+  ];
+  for (const name of new Set(names)) {
+    const prefix = name.slice(0, Math.max(0, name.lastIndexOf('/')));
+    // Rules of tools that are turned off are not loaded, so they cannot be checked
+    if (known.includes(name) || (prefix && !prefixes.has(prefix))) continue;
+    const similar = findSimilar(name, known);
+    const hint = similar ? `. Did you mean "${similar}"?` : '';
+    logger.notice(`Unknown rule "${name}"${hint}`);
+  }
+}
+
+/**
+ * Load ESLint on demand. Not every package manager installs peer dependencies, so `init` has
+ * to work without it.
+ */
+async function loadEslint(): Promise<typeof import('eslint').ESLint> {
+  try {
+    return (await import('eslint')).ESLint;
+  } catch (error) {
+    throw new Error('ESLint could not be loaded. Run "npx quicklint init" to install it', {
+      cause: error,
+    });
+  }
+}
 
 /**
  * Build the TypeScript plugin configuration or just the parser.
@@ -16,7 +131,7 @@ async function buildTypeScriptConfig(config: QuickLintConfig): Promise<Linter.Co
   const tseslint = await import('typescript-eslint');
   if (config.eslint.enabled) {
     const { recommended } = tseslint.default.configs;
-    return Array.isArray(recommended) ? (recommended as Linter.Config[]) : [];
+    return [...(recommended as Linter.Config[]), ...REQUIRE_CONFIG];
   }
   return [
     {
@@ -97,7 +212,12 @@ async function buildReactConfig(config: QuickLintConfig): Promise<Linter.Config[
 export async function buildEslintConfig(config: QuickLintConfig): Promise<Linter.Config[]> {
   const flatConfig: Linter.Config[] = [];
 
-  // Global ignores
+  // Global ignores. The user's patterns come last, so that they can re-include files
+  const gitignore = path.join(process.cwd(), '.gitignore');
+  if (existsSync(gitignore)) {
+    const { includeIgnoreFile } = await import('@eslint/compat');
+    flatConfig.push(includeIgnoreFile(gitignore) as Linter.Config);
+  }
   flatConfig.push({
     ignores: config.eslint.ignorePatterns,
   });
@@ -119,13 +239,15 @@ export async function buildEslintConfig(config: QuickLintConfig): Promise<Linter
   });
 
   // ESLint only picks up .js, .mjs and .cjs by itself. This entry adds .jsx
-  flatConfig.push({ files: ['**/*.{js,jsx,mjs,cjs}'] });
+  flatConfig.push({ files: JS_FILES });
 
   // TypeScript support via typescript-eslint
   flatConfig.push(...(await buildTypeScriptConfig(config)));
 
   // React & React Hooks plugins
   flatConfig.push(...(await buildReactConfig(config)));
+
+  flatConfig.push(...(await buildUndefinedVariablesConfig(config)));
 
   // SonarJS rules (always included when sonarqube is enabled)
   if (config.sonarqube.enabled) {
@@ -180,7 +302,9 @@ export async function runEslint(
     };
   }
 
+  const ESLint = await loadEslint();
   const flatConfig = await buildEslintConfig(config);
+  await warnAboutUnknownRules(config, flatConfig);
 
   const eslint = new ESLint({
     overrideConfigFile: true,

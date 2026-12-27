@@ -219,7 +219,8 @@ export async function runSonarAnalysis(config: QuickLintConfig): Promise<LintRes
  */
 export function buildSonarReport(result: LintResult): SonarReport {
   const files = result.files.map(({ filePath, messages }) => ({
-    filePath,
+    // Relative, so that the report means the same on every computer
+    filePath: path.relative(process.cwd(), path.resolve(filePath)).replaceAll('\\', '/'),
     issues: messages.map((msg): SonarIssue => {
       const type = categorizeRule(msg.ruleId);
       return {

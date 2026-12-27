@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import * as path from 'node:path';
 import { beforeEach, test } from 'node:test';
 import {
   addHookCommand,
@@ -11,12 +12,15 @@ import { defaultConfig } from '../src/config/defaults.js';
 import { updateState } from '../src/utils/state.js';
 import { configWith, enterProject, exists, git, read, writeFiles } from './helpers.js';
 
-const PACKAGE = '{\n  "name": "host",\n  "scripts": {\n    "build": "vite build"\n  }\n}\n';
+const PACKAGE =
+  '{\n  "name": "host",\n  "scripts": {\n    "build": "vite build"\n  },\n  "devDependencies": {\n    "husky": "^9.0.0"\n  }\n}\n';
 const PACKAGE_JSON = 'package.json';
 const PRE_COMMIT = '.husky/pre-commit';
 const COMMIT_MSG_FILE = '.husky/commit-msg';
-const LINT_STAGED = 'npx lint-staged';
+const LINT_STAGED = 'lint-staged';
+const NPX_LINT_STAGED = 'npx lint-staged';
 const COMMIT_MSG = defaultConfig.husky.hooks['commit-msg'];
+const GENERATED_HOOK = '#!/usr/bin/env sh\nlint-staged\n';
 let dir: string;
 
 beforeEach(() => {
@@ -25,8 +29,8 @@ beforeEach(() => {
 });
 
 test('hook commands are matched by line, not by substring', () => {
-  const content = '#!/usr/bin/env sh\n# npx lint-staged is slow\nnpx lint-staged --quiet\n';
-  assert.equal(addHookCommand(content, LINT_STAGED), `${content}npx lint-staged\n`);
+  const content = '#!/usr/bin/env sh\n# lint-staged is slow\nlint-staged --quiet\n';
+  assert.equal(addHookCommand(content, LINT_STAGED), `${content}lint-staged\n`);
   assert.equal(removeHookCommand(content, LINT_STAGED), content);
 });
 
@@ -40,8 +44,15 @@ test('multi-line commands are added once and removed completely', () => {
 
 test('a new project gets hooks without "npm test"', async () => {
   await setupHusky(defaultConfig);
-  assert.equal(read(dir, PRE_COMMIT), '#!/usr/bin/env sh\nnpx lint-staged\n');
+  assert.equal(read(dir, PRE_COMMIT), GENERATED_HOOK);
   assert.equal(JSON.parse(read(dir, PACKAGE_JSON)).scripts.prepare, 'husky');
+});
+
+test('no prepare script is added when husky is not installed', async () => {
+  const pkg = '{\n  "name": "host"\n}\n';
+  writeFiles(dir, { [PACKAGE_JSON]: pkg });
+  await setupHusky(defaultConfig);
+  assert.equal(read(dir, PACKAGE_JSON), pkg);
 });
 
 test('existing hooks survive repeated setup and removal', async () => {
@@ -50,7 +61,7 @@ test('existing hooks survive repeated setup and removal', async () => {
 
   await setupHusky(defaultConfig);
   await setupHusky(defaultConfig);
-  assert.equal(read(dir, PRE_COMMIT), `${preCommit}npx lint-staged\n`);
+  assert.equal(read(dir, PRE_COMMIT), `${preCommit}lint-staged\n`);
 
   assert.equal(await removeHusky(defaultConfig), false);
   assert.equal(read(dir, PRE_COMMIT), preCommit);
@@ -99,7 +110,7 @@ test('dry run changes nothing', async () => {
 test('hooks from quicklint 1.x are recognised without a state file', async () => {
   writeFiles(dir, {
     [PRE_COMMIT]: 'npm test\nnpx lint-staged\n',
-    [COMMIT_MSG_FILE]: `#!/usr/bin/env sh\n${COMMIT_MSG}\n`,
+    [COMMIT_MSG_FILE]: `#!/usr/bin/env sh\nnpx ${COMMIT_MSG}\n`,
   });
   assert.equal(await removeHusky(defaultConfig), false);
   assert.equal(read(dir, PRE_COMMIT), 'npm test\n');
@@ -107,8 +118,10 @@ test('hooks from quicklint 1.x are recognised without a state file', async () =>
 });
 
 test('upgrading from 1.x takes over its hooks', async () => {
-  writeFiles(dir, { [PRE_COMMIT]: `${LINT_STAGED}\n` });
+  writeFiles(dir, { [PRE_COMMIT]: `${NPX_LINT_STAGED}\n` });
   await adoptLegacyHooks(dir, defaultConfig);
+  await setupHusky(defaultConfig);
+  assert.equal(read(dir, PRE_COMMIT), GENERATED_HOOK);
   await removeHusky(defaultConfig);
   assert.equal(exists(dir, '.husky'), false);
 });
@@ -118,4 +131,46 @@ test('disabling husky in a new project keeps hooks quicklint did not add', async
   await updateState(dir, () => {});
   await setupHusky(configWith({ husky: { enabled: false } }));
   assert.equal(read(dir, PRE_COMMIT), `${LINT_STAGED}\n`);
+});
+
+test('the older default commands in a config are updated', async () => {
+  const hooks = { 'pre-commit': NPX_LINT_STAGED, 'commit-msg': `npx ${COMMIT_MSG}` };
+  await setupHusky(configWith({ husky: { hooks } }));
+  assert.equal(read(dir, PRE_COMMIT), GENERATED_HOOK);
+  assert.equal(read(dir, COMMIT_MSG_FILE), `#!/usr/bin/env sh\n${COMMIT_MSG}\n`);
+});
+
+test('lint-staged does not run twice when the user already runs it through npx', async () => {
+  writeFiles(dir, { [PRE_COMMIT]: `${NPX_LINT_STAGED}\n` });
+  await setupHusky(defaultConfig);
+  await setupHusky(defaultConfig);
+  assert.equal(read(dir, PRE_COMMIT), `${NPX_LINT_STAGED}\n`);
+  await removeHusky(defaultConfig);
+  assert.equal(read(dir, PRE_COMMIT), `${NPX_LINT_STAGED}\n`);
+});
+
+test('hooks of a project in a subfolder run there', async () => {
+  const web = path.join(dir, 'apps/my web');
+  writeFiles(web, { [PACKAGE_JSON]: PACKAGE, 'node_modules/.bin/lint-staged': '' });
+  process.chdir(web);
+  await setupHusky(defaultConfig);
+  await setupHusky(defaultConfig);
+  assert.equal(read(web, PRE_COMMIT), "#!/usr/bin/env sh\ncd 'apps/my web'\nlint-staged\n");
+  // "husky" alone does nothing in a subfolder
+  assert.equal(read(web, PACKAGE_JSON), PACKAGE);
+
+  const prepare = String.raw`cd ../.. && husky \"apps/my web/.husky\"`;
+  const suggested = PACKAGE.replace('"build": "vite build"', `"prepare": "${prepare}"`);
+  writeFiles(web, { [PACKAGE_JSON]: suggested });
+  assert.equal(await removeHusky(defaultConfig), true);
+  assert.equal(exists(web, '.husky'), false);
+  assert.equal(JSON.parse(read(web, PACKAGE_JSON)).scripts.prepare, undefined);
+});
+
+test('a hook that changes the folder itself is respected', async () => {
+  const web = path.join(dir, 'web');
+  writeFiles(web, { [PACKAGE_JSON]: PACKAGE, [PRE_COMMIT]: 'cd web\n', 'node_modules/.bin/x': '' });
+  process.chdir(web);
+  await setupHusky(defaultConfig);
+  assert.equal(read(web, PRE_COMMIT), 'cd web\nlint-staged\n');
 });
