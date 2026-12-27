@@ -20,6 +20,19 @@ import type {
 
 const SONAR_PREFIX = 'sonarjs/';
 
+/** Rules that eslint-plugin-sonarjs 3 has, but 4 has not. */
+const LEGACY_VULNERABILITY_RULES: ReadonlySet<string> = new Set([
+  'certificate-transparency',
+  'cookies',
+  'dns-prefetching',
+  'encryption',
+  'no-vue-bypass-sanitization',
+  'process-argv',
+  'sockets',
+  'standard-input',
+  'xpath',
+]);
+
 /** SonarJS rules that indicate bugs. */
 export const BUG_RULES: ReadonlySet<string> = new Set([
   'argument-type',
@@ -47,7 +60,6 @@ export const BUG_RULES: ReadonlySet<string> = new Set([
   'non-existent-operator',
   'null-dereference',
   'operation-returning-nan',
-  'super-invocation',
 ]);
 
 /**
@@ -55,20 +67,16 @@ export const BUG_RULES: ReadonlySet<string> = new Set([
  * All `aws-*` rules are in this category too.
  */
 export const VULNERABILITY_RULES: ReadonlySet<string> = new Set([
-  'certificate-transparency',
   'code-eval',
   'confidential-information-logging',
   'content-length',
   'content-security-policy',
   'cookie-no-httponly',
-  'cookies',
   'cors',
   'csrf',
   'disabled-auto-escaping',
   'disabled-resource-integrity',
-  'dns-prefetching',
   'dynamically-constructed-templates',
-  'encryption',
   'encryption-secure-mode',
   'file-permissions',
   'file-uploads',
@@ -91,21 +99,17 @@ export const VULNERABILITY_RULES: ReadonlySet<string> = new Set([
   'no-os-command-from-path',
   'no-referrer-policy',
   'no-unsafe-unzip',
-  'no-vue-bypass-sanitization',
   'no-weak-cipher',
   'no-weak-keys',
   'os-command',
   'post-message',
-  'process-argv',
   'production-debug',
   'pseudo-random',
   'publicly-writable-directories',
   'review-blockchain-mnemonic',
   'session-regeneration',
   'slow-regex',
-  'sockets',
   'sql-queries',
-  'standard-input',
   'strict-transport-security',
   'unverified-certificate',
   'unverified-hostname',
@@ -113,7 +117,6 @@ export const VULNERABILITY_RULES: ReadonlySet<string> = new Set([
   'web-sql-database',
   'x-powered-by',
   'xml-parser-xxe',
-  'xpath',
 ]);
 
 const EFFORT: Record<SonarIssue['type'], string> = {
@@ -138,8 +141,11 @@ export function isSonarRule(ruleId: string | null): boolean {
 export function categorizeRule(ruleId: string | null): SonarIssue['type'] {
   const name = (ruleId ?? '').replace(SONAR_PREFIX, '');
   if (BUG_RULES.has(name)) return 'bug';
-  if (VULNERABILITY_RULES.has(name) || name.startsWith('aws-')) return 'vulnerability';
-  return 'code_smell';
+  const isVulnerability =
+    VULNERABILITY_RULES.has(name) ||
+    LEGACY_VULNERABILITY_RULES.has(name) ||
+    name.startsWith('aws-');
+  return isVulnerability ? 'vulnerability' : 'code_smell';
 }
 
 /**
