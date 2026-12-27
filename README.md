@@ -272,6 +272,8 @@ const sonarResult = await runSonarAnalysis(config);
 
 ## Upgrading from 1.x
 
+The [changelog](https://github.com/rickyjose01/quick-lint/blob/main/CHANGELOG.md) lists every change. The most important ones:
+
 - Arrays in your config now replace the defaults instead of adding to them, except for `eslint.ignorePatterns`.
 - An invalid config is now an error. Before, quicklint used the defaults without failing.
 - `.jsx` files are now linted, so new issues may show up.

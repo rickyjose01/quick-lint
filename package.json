@@ -1,6 +1,6 @@
 {
   "name": "quicklint-react",
-  "version": "1.0.2",
+  "version": "2.0.0-beta.1",
   "description": "Unified code quality orchestrator for React — ESLint, Prettier, Husky, Commitlint & SonarQube analysis in one package with zero configuration.",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -31,6 +31,7 @@
     "bin",
     "templates",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "scripts": {
