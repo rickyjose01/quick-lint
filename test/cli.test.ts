@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { describe, test } from 'node:test';
-import { createProject, exists, runCli } from './helpers.js';
+import { createProject, exists, git, runCli } from './helpers.js';
 
 /** Temporary projects have no node_modules, so refer to the preset by path. */
 const PRESET = createRequire(import.meta.url).resolve('@commitlint/config-conventional');
+const MAX_WARNINGS = '--max-warnings';
 const CLEAN = 'export const answer = 42;\n';
 
 // Each test starts processes, so run a few at the same time
@@ -59,6 +60,36 @@ describe('cli', { concurrency: 4 }, () => {
     const { status, stderr } = await runCli(dir, ['lint'], { NODE_OPTIONS });
     assert.equal(status, 1);
     assert.match(stderr, /ESLint could not be loaded/);
+  });
+
+  test('--max-warnings limits the number of warnings', async () => {
+    const dir = createProject({ 'a.js': "console.log('x');\n" });
+    for (const command of ['lint', 'check']) {
+      assert.equal((await runCli(dir, command, MAX_WARNINGS, '1')).status, 0, command);
+      const { status, stderr } = await runCli(dir, command, MAX_WARNINGS, '0');
+      assert.equal(status, 1, command);
+      assert.match(stderr, /Found 1 warning\(s\), but at most 0 are allowed/);
+    }
+    assert.equal((await runCli(dir, 'lint', MAX_WARNINGS, 'none')).status, 1);
+  });
+
+  test('unknown rules are reported, also when they are turned off', async () => {
+    const eslint = { react: false, rules: { 'no-consol': 'off', 'react/jsx-key': 'off' } };
+    const dir = createProject({ 'a.js': CLEAN, '.quicklintrc.json': JSON.stringify({ eslint }) });
+    const { status, stderr } = await runCli(dir, 'lint');
+    assert.equal(status, 0, stderr);
+    assert.match(stderr, /Unknown rule "no-consol"\. Did you mean "no-console"\?/);
+    assert.doesNotMatch(stderr, /jsx-key/);
+  });
+
+  test('a commit message path from the root of the repository is found', async () => {
+    const dir = createProject({
+      MSG: 'feat: add login page\n',
+      'web/.quicklintrc.json': JSON.stringify({ commitlint: { extends: [PRESET] } }),
+    });
+    git(dir, 'init', '-q');
+    assert.equal((await runCli(`${dir}/web`, 'commitlint', '--edit', 'MSG')).status, 0);
+    assert.equal((await runCli(`${dir}/web`, 'commitlint', '--edit', 'NOPE')).status, 1);
   });
 
   test('report uses the config, and options override it', async () => {

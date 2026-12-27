@@ -21,7 +21,7 @@ import {
   runPackageManager,
 } from '../../utils/package-manager.js';
 import { withSpinner } from '../../utils/spinner.js';
-import { readState, updateState } from '../../utils/state.js';
+import { formatState, readState, updateState } from '../../utils/state.js';
 import chalk from 'chalk';
 
 interface HostPackage {
@@ -173,6 +173,7 @@ export async function initCommand(): Promise<void> {
 
   // 7. Generate IDE config files
   await withSpinner('Configuring IDE integration', async () => emitIdeConfigs(config));
+  await formatState(cwd, config);
 
   if (isInstalled && hasPeers) {
     printNextSteps(existingConfig ?? 'your quicklint config file');

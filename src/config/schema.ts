@@ -55,6 +55,10 @@ const SCHEMA: Record<string, Record<string, Check>> = {
     enabled: boolean,
     rules: object,
     ignorePatterns: stringArray,
+    globals: recordOf(
+      "an object of 'readonly', 'writable' or 'off'",
+      (v) => typeof v === 'boolean' || ['readonly', 'writable', 'off'].includes(String(v)),
+    ),
     react: boolean,
     typescript: boolean,
   },

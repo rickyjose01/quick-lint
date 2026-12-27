@@ -17,10 +17,21 @@ export interface QuickLintConfig {
   ide: IdeConfig;
 }
 
+/** What a config file may contain: every section and option is optional. */
+export type QuickLintUserConfig = {
+  [Section in Exclude<keyof QuickLintConfig, 'sonarqube'>]?: Partial<QuickLintConfig[Section]>;
+} & {
+  sonarqube?: Partial<Omit<SonarqubeConfig, 'report'>> & {
+    report?: Partial<SonarqubeConfig['report']>;
+  };
+};
+
 export interface EslintConfig {
   enabled: boolean;
   rules: Linter.RulesRecord;
   ignorePatterns: string[];
+  /** Global variables of the project, such as `{ gtag: 'readonly' }`. */
+  globals: NonNullable<Linter.LanguageOptions['globals']>;
   react: boolean;
   typescript: boolean;
 }

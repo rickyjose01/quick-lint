@@ -56,9 +56,14 @@ test('init twice, then an eject preview, keeps everything the user wrote', async
     const { status, stderr } = await runCli(dir, 'init');
     assert.equal(status, 0, stderr);
   }
-  assert.equal(read(dir, '.husky/pre-commit'), 'npm run my-check\nnpx lint-staged\n');
+  assert.equal(read(dir, '.husky/pre-commit'), 'npm run my-check\nlint-staged\n');
   assert.equal(read(dir, 'eslint.config.mjs'), own['eslint.config.mjs']);
   assert.match(read(dir, '.vscode/settings.json'), /\/\/ mine/);
+  assert.deepEqual(
+    read(dir, '.gitignore').match(/sonarqube-report/g),
+    ['sonarqube-report'],
+    'the reports are ignored, once',
+  );
 
   const preview = await runCli(dir, 'eject', '--dry-run');
   assert.equal(preview.status, 0, preview.stderr);

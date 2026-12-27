@@ -63,7 +63,7 @@ export async function emitIdeConfigs(config: QuickLintConfig): Promise<void> {
   await emitPrettierConfig(cwd, config);
   await emitVscodeSettings(config);
   await emitVscodeExtensions(config);
-  await updateGitignore(cwd);
+  await updateGitignore(cwd, config);
 }
 
 /**
@@ -222,10 +222,18 @@ async function emitVscodeExtensions(config: QuickLintConfig): Promise<void> {
   });
 }
 
+/** Matches only the reports themselves, because the folder may contain other files. */
+function getReportPattern(cwd: string, config: QuickLintConfig): string[] {
+  const { outputDir } = config.sonarqube.report;
+  const relative = path.relative(cwd, path.resolve(cwd, outputDir)).replaceAll('\\', '/');
+  if (relative.startsWith('..') || path.isAbsolute(relative)) return [];
+  return [`/${path.posix.join(relative, 'sonarqube-report.*')}`];
+}
+
 /**
  * Add a quicklint section to .gitignore (if not already present).
  */
-async function updateGitignore(cwd: string): Promise<void> {
+async function updateGitignore(cwd: string, config: QuickLintConfig): Promise<void> {
   const gitignorePath = path.join(cwd, '.gitignore');
   const marker = '# quicklint generated';
 
@@ -236,11 +244,19 @@ async function updateGitignore(cwd: string): Promise<void> {
     // No .gitignore exists — we'll create one
   }
 
-  if (content.includes(marker)) return;
+  const reports = getReportPattern(cwd, config);
+  if (content.includes(marker)) {
+    if (reports.length === 0 || content.split(/\r?\n/).includes(reports[0])) return;
+    const eol = content.includes('\r\n') ? '\r\n' : '\n';
+    await fs.writeFile(gitignorePath, content.replace(marker, [marker, ...reports].join(eol)));
+    logger.success('Added the reports to .gitignore');
+    return;
+  }
 
   const addition = [
     '',
     marker,
+    ...reports,
     '# Uncomment below to gitignore the generated IDE config file.',
     '# It is safe to commit if you want consistent IDE behavior across the team.',
     '# eslint.config.mjs',

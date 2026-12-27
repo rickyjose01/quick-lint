@@ -66,6 +66,7 @@ export const defaultConfig: QuickLintConfig = {
       '**/coverage/',
       '**/*.min.js',
     ],
+    globals: {},
     react: true,
     typescript: true,
   },
@@ -119,8 +120,8 @@ export const defaultConfig: QuickLintConfig = {
   husky: {
     enabled: true,
     hooks: {
-      'pre-commit': 'npx lint-staged',
-      'commit-msg': 'npx quicklint commitlint --edit "$1"',
+      'pre-commit': 'lint-staged',
+      'commit-msg': 'quicklint commitlint --edit "$1"',
     },
   },
 

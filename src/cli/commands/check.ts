@@ -7,6 +7,7 @@ import { extractSonarResult } from '../../adapters/sonarqube.js';
 import { checkFormatting } from '../../adapters/prettier.js';
 import { printCheckResult } from '../../reporters/console.js';
 import { logger } from '../../utils/logger.js';
+import { exceedsMaxWarnings } from '../../utils/max-warnings.js';
 import { createSpinner } from '../../utils/spinner.js';
 import type { CheckResult, QuickLintConfig } from '../../types/index.js';
 
@@ -60,7 +61,7 @@ async function executePrettierCheck(config: QuickLintConfig, result: CheckResult
   }
 }
 
-export async function checkCommand(): Promise<void> {
+export async function checkCommand(options: { maxWarnings?: number } = {}): Promise<void> {
   const config = await loadConfig();
   const startTime = Date.now();
 
@@ -76,6 +77,9 @@ export async function checkCommand(): Promise<void> {
   await executeEslintCheck(config, result);
   await executePrettierCheck(config, result);
 
+  if (exceedsMaxWarnings(result.overall.totalWarnings, options.maxWarnings)) {
+    result.overall.success = false;
+  }
   result.overall.duration = Date.now() - startTime;
 
   // Print combined report
