@@ -136,7 +136,7 @@ test('git hooks follow the enabled flags', () => {
   );
   assert.equal(
     resolveHooks(configWith({ lintStaged: { concurrent: false } }))['pre-commit'],
-    'npx lint-staged --concurrent false',
+    'lint-staged --concurrent false',
   );
   const custom = { 'pre-commit': 'npm run verify' };
   assert.equal(

@@ -95,7 +95,10 @@ export async function ejectCommand(options: {
   const removable = installed.filter(
     (name) => peers.includes(name) && (huskyUnused || name !== 'husky'),
   );
-  uninstallPackages(manager, [PACKAGE_NAME, ...removable], dryRun);
+  // On Windows, pnpm's launcher fails when quicklint removes itself while it is running
+  const isLastStepManual = manager.name === 'pnpm' && process.platform === 'win32';
+  const packages = isLastStepManual ? removable : [PACKAGE_NAME, ...removable];
+  if (packages.length > 0) uninstallPackages(manager, packages, dryRun);
 
   if (!state && !options.keepDeps) {
     logger.info('There is no record of which packages init installed, so they were kept.');
@@ -109,6 +112,10 @@ export async function ejectCommand(options: {
     logger.info(`Run ${chalk.bold('npx quicklint eject')} to perform the actual eject.`);
   } else {
     logger.header('quicklint has been ejected! 👋');
+    if (isLastStepManual) {
+      const command = formatCommand(manager, [...manager.remove, PACKAGE_NAME]);
+      logger.info(`Last step: run ${chalk.bold(command)}`);
+    }
     logger.info('Editor settings in .vscode/ were kept.');
   }
   logger.blank();

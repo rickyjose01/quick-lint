@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import * as path from 'node:path';
 import { parseJsonObject, readTextIfExists } from './json-file.js';
 
-type Name = 'npm' | 'pnpm' | 'yarn';
+type Name = 'npm' | 'pnpm' | 'yarn' | 'bun';
 
 export interface PackageManager {
   name: Name;
@@ -19,6 +19,8 @@ export interface PackageManager {
 const LOCKFILES: Array<[file: string, name: Name]> = [
   ['pnpm-lock.yaml', 'pnpm'],
   ['yarn.lock', 'yarn'],
+  ['bun.lock', 'bun'],
+  ['bun.lockb', 'bun'],
   ['package-lock.json', 'npm'],
 ];
 
@@ -45,7 +47,7 @@ function getProjectDirs(cwd: string): string[] {
 async function findManager(cwd: string): Promise<{ name: Name; isYarnClassic: boolean }> {
   for (const dir of getProjectDirs(cwd)) {
     const { packageManager } = await readPackage(dir);
-    const declared = /^(npm|pnpm|yarn)@(\d+)/.exec(String(packageManager));
+    const declared = /^(npm|pnpm|yarn|bun)@(\d+)/.exec(String(packageManager));
     if (declared) {
       return { name: declared[1] as Name, isYarnClassic: declared[2] === '1' };
     }
@@ -73,6 +75,8 @@ export async function detectPackageManager(cwd: string): Promise<PackageManager>
       const root = isYarnClassic && (await readPackage(cwd)).workspaces ? ['-W'] : [];
       return { name, add: ['add', '-D', ...root], remove: ['remove', ...root] };
     }
+    case 'bun':
+      return { name, add: ['add', '-d'], remove: ['remove'] };
     default:
       return { name, add: ['install', '--save-dev'], remove: ['uninstall'] };
   }

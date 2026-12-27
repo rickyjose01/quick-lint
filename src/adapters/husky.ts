@@ -4,12 +4,12 @@
  * Hook files are shared with the user: quicklint only adds and removes its own commands.
  */
 import { execFileSync } from 'node:child_process';
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { defaultConfig } from '../config/defaults.js';
 import type { QuickLintConfig } from '../types/index.js';
-import { runGit } from '../utils/git.js';
+import { getGitConfig, runGit } from '../utils/git.js';
 import { editJson, parseJsonObject, readTextIfExists } from '../utils/json-file.js';
 import { logger } from '../utils/logger.js';
 import { readState, updateState, type InitState } from '../utils/state.js';
@@ -18,6 +18,12 @@ const HUSKY_DIR = '.husky';
 const HOOKS_PATH_KEY = 'core.hooksPath';
 const PACKAGE_JSON = 'package.json';
 const PREPARE_COMMAND = 'husky';
+
+/** Older default commands and what replaced them. Husky already finds the project's commands. */
+const RENAMED_COMMANDS: Record<string, string> = {
+  'npx lint-staged': 'lint-staged',
+  'npx quicklint commitlint --edit "$1"': 'quicklint commitlint --edit "$1"',
+};
 
 const removed = (dryRun: boolean): string => (dryRun ? 'Would remove' : 'Removed');
 
@@ -88,6 +94,12 @@ async function addPrepareScript(cwd: string): Promise<void> {
   const pkg = await getPrepareScript(cwd);
   if (!pkg || !(await hasHusky(cwd))) return;
 
+  const subfolder = getSubfolder();
+  if (subfolder) {
+    if (!isHuskyActive(subfolder)) explainSubfolderSetup(subfolder);
+    return;
+  }
+
   if (!pkg.prepare) {
     await setPrepareScript(cwd, pkg.text, PREPARE_COMMAND);
     await updateState(cwd, (state) => {
@@ -99,6 +111,53 @@ async function addPrepareScript(cwd: string): Promise<void> {
   }
 }
 
+// ─── Projects in a subfolder of the repository ──────────────
+
+/** Path of the current directory in the git repository, like "apps/web". Empty at the root. */
+function getSubfolder(): string {
+  return runGit(['rev-parse', '--show-prefix']).trim().replace(/\/$/, '');
+}
+
+function getHooksPath(subfolder: string): string {
+  return path.posix.join(subfolder, HUSKY_DIR, '_');
+}
+
+function isHuskyActive(subfolder: string): boolean {
+  return getGitConfig(HOOKS_PATH_KEY) === getHooksPath(subfolder);
+}
+
+const quoteIfNeeded = (text: string, quote: string): string =>
+  /^[\w@./-]+$/.test(text) ? text : `${quote}${text}${quote}`;
+
+/** Husky only works from the root of the repository. */
+function getSubfolderPrepare(subfolder: string): string {
+  const root = subfolder.split('/').fill('..').join('/');
+  return `cd ${root} && husky ${quoteIfNeeded(path.posix.join(subfolder, HUSKY_DIR), '"')}`;
+}
+
+/** Not done automatically: these hooks would run for every commit in the whole repository. */
+function explainSubfolderSetup(subfolder: string): void {
+  logger.warn(
+    `Git hooks are not active, because this project is in a subfolder (${subfolder}) of the git repository`,
+  );
+  logger.info('To activate them for the whole repository, add this script to package.json:');
+  logger.info(`  "prepare": ${JSON.stringify(getSubfolderPrepare(subfolder))}`);
+  logger.info('Then run: npm run prepare');
+}
+
+/** Git runs hooks in the root of the repository, but the commands belong to the subfolder. */
+function toSubfolderCommand(command: string, cwd: string, subfolder: string): string {
+  // In a workspace, the commands may only be installed at the root, where npx finds them
+  const isInstalledHere = existsSync(path.join(cwd, 'node_modules', '.bin'));
+  const original = Object.keys(RENAMED_COMMANDS).find((name) =>
+    command.startsWith(RENAMED_COMMANDS[name]),
+  );
+  const runnable = original && !isInstalledHere ? `npx ${command}` : command;
+  return `cd ${quoteIfNeeded(subfolder, "'")}\n${runnable}`;
+}
+
+// ─── Configured hooks ───────────────────────────────────────
+
 /**
  * The configured hooks, without the default commands of tools that are disabled.
  */
@@ -106,7 +165,8 @@ export function resolveHooks(config: QuickLintConfig): Record<string, string> {
   const { 'pre-commit': lintStaged, 'commit-msg': commitlint } = defaultConfig.husky.hooks;
   const hooks: Record<string, string> = {};
 
-  for (const [name, command] of Object.entries(config.husky.hooks)) {
+  for (const [name, configured] of Object.entries(config.husky.hooks)) {
+    const command = RENAMED_COMMANDS[configured] ?? configured;
     if (command === lintStaged) {
       if (!config.lintStaged.enabled) continue;
       hooks[name] = config.lintStaged.concurrent ? command : `${command} --concurrent false`;
@@ -133,6 +193,7 @@ function isGitRepo(): boolean {
  * overwrite the pre-commit hook.
  */
 function activateHusky(cwd: string): void {
+  if (getSubfolder()) return;
   try {
     // Run the project's own husky directly, which is much faster than going through npx
     const entry = createRequire(path.join(cwd, PACKAGE_JSON)).resolve('husky');
@@ -184,6 +245,11 @@ async function writeHook(hookPath: string, original: string, content: string): P
   }
 }
 
+/** Whether the user's own hook already runs the command through npx. */
+function runsThroughNpx(content: string, command: string): boolean {
+  return findCommand(content.split(/\r?\n/), `npx ${command}`) !== null;
+}
+
 /** Make the hook files contain exactly the given quicklint commands, plus the user's own. */
 async function syncHooks(cwd: string, hooks: Record<string, string>): Promise<void> {
   const huskyDir = path.join(cwd, HUSKY_DIR);
@@ -191,21 +257,34 @@ async function syncHooks(cwd: string, hooks: Record<string, string>): Promise<vo
 
   const recorded = (await readState(cwd))?.hooks ?? {};
   const next: InitState['hooks'] = {};
+  const subfolder = getSubfolder();
 
   for (const name of new Set([...Object.keys(recorded), ...Object.keys(hooks)])) {
     const hookPath = path.join(huskyDir, name);
     const original = (await readTextIfExists(hookPath)) ?? '';
-    const command = hooks[name];
     const previous = recorded[name] ?? [];
+    let command = hooks[name];
+    const ownContent = previous.reduce((text, old) => removeHookCommand(text, old), original);
+    // Hooks that were set up by hand may change the folder already
+    if (
+      command &&
+      subfolder &&
+      !ownContent.split('\n').some((line) => line.trim().startsWith('cd '))
+    ) {
+      command = toSubfolderCommand(command, cwd, subfolder);
+    }
 
     // Drop commands from an earlier config
     const cleaned = previous
       .filter((old) => old !== command)
       .reduce((text, old) => removeHookCommand(text, old), original);
-    const content = command ? addHookCommand(cleaned, command) : cleaned;
+    const isRunByUser = command !== undefined && runsThroughNpx(cleaned, command);
+    const content = command && !isRunByUser ? addHookCommand(cleaned, command) : cleaned;
 
     // A command that was already there and not recorded belongs to the user
-    if (command && (content !== cleaned || previous.includes(command))) next[name] = [command];
+    if (command && !isRunByUser && (content !== cleaned || previous.includes(command))) {
+      next[name] = [command];
+    }
     await writeHook(hookPath, original, content);
   }
 
@@ -221,7 +300,9 @@ function legacyHooks(config: QuickLintConfig): InitState['hooks'] {
   const hooks: InitState['hooks'] = {};
   for (const source of [defaultConfig.husky.hooks, resolveHooks(config)]) {
     for (const [name, command] of Object.entries(source)) {
-      hooks[name] = [...new Set([...(hooks[name] ?? []), command])];
+      const isDefault = Object.values(RENAMED_COMMANDS).some((known) => command.startsWith(known));
+      const commands = isDefault ? [`npx ${command}`, command] : [command];
+      hooks[name] = [...new Set([...(hooks[name] ?? []), ...commands])];
     }
   }
   return hooks;
@@ -291,7 +372,10 @@ export async function removeHusky(
   if (isUnused) {
     if (entries.length > 0) await removeHuskyDir(huskyDir, dryRun);
     // Projects set up by 1.x have no state file, but always got the script from `husky init`
-    if (state?.addedPrepareScript ?? true) await removePrepareScript(cwd, dryRun);
+    const scripts = (state?.addedPrepareScript ?? true) ? [PREPARE_COMMAND] : [];
+    // Added by the user, but on quicklint's instructions
+    if (isGitRepo() && getSubfolder()) scripts.push(getSubfolderPrepare(getSubfolder()));
+    await removePrepareScript(cwd, scripts, dryRun);
   } else {
     logger.info(`Kept your own files in ${HUSKY_DIR}/: ${kept.join(', ')}`);
   }
@@ -316,7 +400,7 @@ async function removeHuskyDir(huskyDir: string, dryRun: boolean): Promise<void> 
 /** Give control back to .git/hooks, which git ignores while core.hooksPath points to husky. */
 function unsetHooksPath(): void {
   try {
-    if (runGit(['config', '--local', HOOKS_PATH_KEY]).trim() === `${HUSKY_DIR}/_`) {
+    if (runGit(['config', '--local', HOOKS_PATH_KEY]).trim() === getHooksPath(getSubfolder())) {
       runGit(['config', '--local', '--unset', HOOKS_PATH_KEY]);
     }
   } catch {
@@ -324,9 +408,9 @@ function unsetHooksPath(): void {
   }
 }
 
-async function removePrepareScript(cwd: string, dryRun: boolean): Promise<void> {
+async function removePrepareScript(cwd: string, known: string[], dryRun: boolean): Promise<void> {
   const pkg = await getPrepareScript(cwd);
-  if (pkg?.prepare !== PREPARE_COMMAND) return;
+  if (!pkg?.prepare || !known.includes(pkg.prepare)) return;
   if (!dryRun) await setPrepareScript(cwd, pkg.text);
-  logger.success(`${removed(dryRun)} "prepare": "husky" from ${PACKAGE_JSON}`);
+  logger.success(`${removed(dryRun)} the "prepare" script from ${PACKAGE_JSON}`);
 }

@@ -59,6 +59,15 @@ export function getGitConfig(key: string): string | undefined {
   }
 }
 
+/** Root folder of the repository, or `undefined` outside of one. */
+export function getGitRoot(): string | undefined {
+  try {
+    return runGit(['rev-parse', '--show-toplevel']).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Whether git replaces LF by CRLF on checkout, and CRLF by LF on commit. */
 export function convertsLineEndings(): boolean {
   return getGitConfig('core.autocrlf') === 'true';

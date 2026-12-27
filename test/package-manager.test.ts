@@ -24,6 +24,7 @@ test('the package manager of the project is used', async () => {
   assert.equal(await detect({}), 'npm install --save-dev');
   assert.equal(await detect({ [PNPM_LOCK]: '' }), PNPM_ADD);
   assert.equal(await detect({ [YARN_LOCK]: '' }), YARN_ADD);
+  assert.equal(await detect({ 'bun.lock': '' }), 'bun add -d');
   // A stray package-lock.json does not make it an npm project
   assert.equal(await detect({ [YARN_LOCK]: '', 'package-lock.json': '{}' }), YARN_ADD);
   // The declaration in package.json is the most reliable source
