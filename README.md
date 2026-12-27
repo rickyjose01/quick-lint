@@ -91,15 +91,15 @@ export default {
     react: true,
     typescript: true,
     rules: {
-      "no-console": "warn",
+      'no-console': 'warn',
     },
-    ignorePatterns: ["**/generated/"], // added to the defaults (node_modules, dist, ...)
+    ignorePatterns: ['**/generated/'], // added to the defaults (node_modules, dist, ...)
   },
 
   prettier: {
     semi: true,
     singleQuote: true,
-    trailingComma: "all",
+    trailingComma: 'all',
     tabWidth: 2,
     printWidth: 100,
   },
@@ -117,16 +117,16 @@ export default {
       // Override SonarJS rules
     },
     report: {
-      format: "html", // 'html', 'json', or 'both'
-      outputDir: "./reports",
+      format: 'html', // 'html', 'json', or 'both'
+      outputDir: './reports',
     },
   },
 
   husky: {
     enabled: true,
     hooks: {
-      "pre-commit": "npx lint-staged",
-      "commit-msg": 'npx quicklint commitlint --edit "$1"',
+      'pre-commit': 'npx lint-staged',
+      'commit-msg': 'npx quicklint commitlint --edit "$1"',
     },
   },
 
@@ -134,8 +134,8 @@ export default {
     enabled: true,
     concurrent: true,
     config: {
-      "*.{js,jsx,ts,tsx}": ["quicklint lint --fix", "quicklint format"],
-      "*.{json,md,html,yml,yaml}": ["quicklint format"],
+      '*.{js,jsx,ts,tsx}': ['quicklint lint --fix', 'quicklint format'],
+      '*.{json,md,html,yml,yaml}': ['quicklint format'],
     },
   },
 
@@ -173,7 +173,7 @@ Your own files are never overwritten: `init` keeps existing config files, and on
 The `eslint.config.mjs` proxy is intentionally short — a few lines that import from `quicklint`:
 
 ```js
-import { loadConfig, buildEslintConfig } from "quicklint-react";
+import { loadConfig, buildEslintConfig } from 'quicklint-react';
 const config = await loadConfig();
 export default await buildEslintConfig(config);
 ```
@@ -235,12 +235,7 @@ This removes the quicklint config, the generated files, quicklint's commands in 
 ## Programmatic API
 
 ```js
-import {
-  loadConfig,
-  runEslint,
-  checkFormatting,
-  runSonarAnalysis,
-} from "quicklint-react";
+import { loadConfig, runEslint, checkFormatting, runSonarAnalysis } from 'quicklint-react';
 
 const config = await loadConfig();
 

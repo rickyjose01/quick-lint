@@ -30,7 +30,12 @@ test('every React source file type is linted, and build output is not', async ()
     'public/f.min.js': BAD,
   });
   const result = await runEslint(defaultConfig);
-  assert.deepEqual(lintedFiles(dir, result.files), ['src/a.js', 'src/b.jsx', 'src/c.ts', 'src/d.tsx']);
+  assert.deepEqual(lintedFiles(dir, result.files), [
+    'src/a.js',
+    'src/b.jsx',
+    'src/c.ts',
+    'src/d.tsx',
+  ]);
   const rules = result.files.flatMap((f) => f.messages.map((m) => m.ruleId));
   assert.ok(rules.includes('jsx-a11y/alt-text'));
 });

@@ -32,7 +32,9 @@ export async function writeGeneratedJson(
   config: QuickLintConfig,
 ): Promise<void> {
   if ((await getOwnership(cwd, name, value)) === 'user') {
-    logger.warn(`Kept your existing ${name}. To let quicklint manage it, delete it and re-run init`);
+    logger.warn(
+      `Kept your existing ${name}. To let quicklint manage it, delete it and re-run init`,
+    );
     return;
   }
 

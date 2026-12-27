@@ -61,7 +61,7 @@ describe('cli', { concurrency: 4 }, () => {
   });
 
   test('commit messages are validated', async () => {
-    const dir = createProject({ 
+    const dir = createProject({
       good: 'feat: add login page\n',
       bad: 'added stuff\n',
       '.quicklintrc.json': JSON.stringify({ commitlint: { extends: [PRESET] } }),
