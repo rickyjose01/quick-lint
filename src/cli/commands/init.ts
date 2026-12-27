@@ -10,7 +10,7 @@ import { emitIdeConfigs } from '../../ide/config-emitter.js';
 import { parseJsonObject, readTextIfExists } from '../../utils/json-file.js';
 import { logger } from '../../utils/logger.js';
 import { runNpm } from '../../utils/npm.js';
-import { getPackageInfo, PACKAGE_NAME, PACKAGE_ROOT } from '../../utils/package-info.js';
+import { getPackageInfo, PACKAGE_NAME, PACKAGE_ROOT, type PackageInfo } from '../../utils/package-info.js';
 import { withSpinner } from '../../utils/spinner.js';
 import { readState, updateState } from '../../utils/state.js';
 import chalk from 'chalk';
@@ -31,15 +31,18 @@ async function readHostPackage(cwd: string): Promise<HostPackage> {
 
 /**
  * Peer dependencies that the host project does not list, as `name@range` specs.
+ *
+ * The range is the one quicklint is tested with. The latest version may not work together with
+ * the other tools, or may need a newer Node.js.
  */
 export function getMissingPeers(
   host: HostPackage,
-  peers: Record<string, string>,
+  { peerDependencies, devDependencies }: Omit<PackageInfo, 'version'>,
 ): Array<{ name: string; spec: string }> {
   const installed = { ...host.dependencies, ...host.devDependencies, ...host.peerDependencies };
-  return Object.entries(peers)
+  return Object.entries(peerDependencies)
     .filter(([name]) => !installed[name])
-    .map(([name, range]) => ({ name, spec: `${name}@${range}` }));
+    .map(([name, range]) => ({ name, spec: `${name}@${devDependencies[name] ?? range}` }));
 }
 
 function npmInstall(cwd: string, specs: string[]): boolean {
@@ -60,7 +63,7 @@ function npmInstall(cwd: string, specs: string[]): boolean {
  * Install the peer dependencies that are missing from the host project's package.json.
  */
 async function installMissingPeers(cwd: string): Promise<void> {
-  const missing = getMissingPeers(await readHostPackage(cwd), getPackageInfo().peerDependencies);
+  const missing = getMissingPeers(await readHostPackage(cwd), getPackageInfo());
   if (missing.length === 0) {
     logger.success('All required packages are already in package.json');
     return;

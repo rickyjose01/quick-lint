@@ -10,9 +10,12 @@ export const PACKAGE_NAME = 'quicklint-react';
 /** Root of the installed quicklint package (the parent of `dist/` or `src/`). */
 export const PACKAGE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-interface PackageInfo {
+export interface PackageInfo {
   version: string;
+  /** Versions that quicklint works with. */
   peerDependencies: Record<string, string>;
+  /** Versions that quicklint is tested with. */
+  devDependencies: Record<string, string>;
 }
 
 export function getPackageInfo(): PackageInfo {

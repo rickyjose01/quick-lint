@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import semver from 'semver';
 import { getMissingPeers } from '../src/cli/commands/init.js';
 import { getPackageInfo } from '../src/utils/package-info.js';
 import { createProject, exists, git, read, runCli, writeFiles } from './helpers.js';
@@ -18,11 +19,20 @@ function createHost(files: Record<string, string> = {}): string {
   return dir;
 }
 
-test('missing peers are requested with their supported range', () => {
-  const peers = { eslint: '^9.7.0', husky: '^9.0.0' };
-  assert.deepEqual(getMissingPeers({ dependencies: { husky: '9' } }, peers), [
-    { name: 'eslint', spec: 'eslint@^9.7.0' },
+test('missing peers are requested with the version quicklint is tested with', () => {
+  const peerDependencies = { eslint: '>=9', husky: '^9.0.0' };
+  const devDependencies = { eslint: '^9.20.1', husky: '^9.1.7' };
+  const host = { dependencies: { husky: '9' } };
+  assert.deepEqual(getMissingPeers(host, { peerDependencies, devDependencies }), [
+    { name: 'eslint', spec: 'eslint@^9.20.1' },
   ]);
+});
+
+test('every peer dependency is tested, within its supported range', () => {
+  const { peerDependencies, devDependencies } = getPackageInfo();
+  for (const [name, range] of Object.entries(peerDependencies)) {
+    assert.ok(semver.subset(devDependencies[name], range), name);
+  }
 });
 
 test('init twice, then an eject preview, keeps everything the user wrote', async () => {

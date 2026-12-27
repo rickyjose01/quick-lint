@@ -1,5 +1,5 @@
 // quicklint Configuration
-// Docs: https://github.com/user/quicklint#configuration
+// Docs: https://github.com/rickyjose01/quick-lint#configuration
 // 
 // ⚠️ NOTE: If you change Prettier, Husky, or IDE Configs below, you MUST run
 // `npx quicklint init` again for the changes to synchronize with your project.

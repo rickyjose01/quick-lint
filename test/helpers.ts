@@ -4,25 +4,19 @@ import { createRequire } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { after } from 'node:test';
 import { defaultConfig } from '../src/config/defaults.js';
 import { mergeConfig } from '../src/config/loader.js';
 import type { QuickLintConfig } from '../src/types/index.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TSX = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
-const startDir = process.cwd();
-const created: string[] = [];
 
-after(() => {
-  process.chdir(startDir);
-  for (const dir of created) fs.rmSync(dir, { recursive: true, force: true });
-});
+/** Set and cleaned up by scripts/test.mjs. */
+const PROJECTS = process.env['QUICKLINT_TEST_DIR'] ?? os.tmpdir();
 
 /** Create a temporary project from a map of file names to contents. */
 export function createProject(files: Record<string, string>): string {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'quicklint-test-')));
-  created.push(dir);
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(PROJECTS, 'project-')));
   writeFiles(dir, files);
   return dir;
 }
