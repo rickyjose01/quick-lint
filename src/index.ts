@@ -27,21 +27,22 @@ export { writeJsonReport } from './reporters/json.js';
 
 // Types
 export type {
-    QuickLintConfig,
-    EslintConfig,
-    PrettierConfig,
-    CommitlintConfig,
-    SonarqubeConfig,
-    HuskyConfig,
-    IdeConfig,
-    LintResult,
-    FileResult,
-    LintMessage,
-    CheckResult,
-    PrettierResult,
-    SonarReport,
-    SonarFileReport,
-    SonarIssue,
+  QuickLintConfig,
+  EslintConfig,
+  PrettierConfig,
+  CommitlintConfig,
+  SonarqubeConfig,
+  HuskyConfig,
+  IdeConfig,
+  LintResult,
+  FileResult,
+  LintMessage,
+  CheckResult,
+  PrettierResult,
+  FormatFailure,
+  SonarReport,
+  SonarFileReport,
+  SonarIssue,
 } from './types/index.js';
 
 // Utils

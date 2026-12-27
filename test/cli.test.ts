@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { describe, test } from 'node:test';
+import { createProject, exists, runCli } from './helpers.js';
+
+/** Temporary projects have no node_modules, so refer to the preset by path. */
+const PRESET = createRequire(import.meta.url).resolve('@commitlint/config-conventional');
+const CLEAN = 'export const answer = 42;\n';
+
+// Each test starts processes, so run a few at the same time
+describe('cli', { concurrency: 4 }, () => {
+  test('check passes on a clean project', async () => {
+    const dir = createProject({ 'a.jsx': CLEAN });
+    const { status, stdout } = await runCli(dir, 'check');
+    assert.equal(status, 0, stdout);
+    assert.match(stdout, /PASS/);
+  });
+
+  test('check fails when a tool crashes', async () => {
+    const dir = createProject({
+      'a.js': CLEAN,
+      // An invalid rule severity makes ESLint throw
+      'quicklint.config.mjs': "export default { eslint: { rules: { 'no-var': 'loud' } } };\n",
+    });
+    const { status, stdout } = await runCli(dir, 'check');
+    assert.equal(status, 1);
+    assert.match(stdout, /FAIL/);
+  });
+
+  test('check fails on a file that cannot be parsed', async () => {
+    const dir = createProject({ 'broken.css': 'a { color: \n' });
+    const { status, stdout } = await runCli(dir, 'check');
+    assert.equal(status, 1);
+    assert.match(stdout, /broken\.css/);
+  });
+
+  test('every command fails on an invalid config', async () => {
+    const dir = createProject({ '.quicklintrc.json': '{ "eslint": [] }', 'msg.txt': 'feat: x' });
+    for (const args of [['check'], ['lint'], ['commitlint', '--edit', 'msg.txt']]) {
+      const { status, stderr } = await runCli(dir, ...args);
+      assert.equal(status, 1, args[0]);
+      assert.match(stderr, /eslint must be an object/);
+    }
+  });
+
+  test('report uses the config, and options override it', async () => {
+    const report = { format: 'json', outputDir: './quality' };
+    const dir = createProject({
+      'a.js': CLEAN,
+      '.quicklintrc.json': JSON.stringify({ sonarqube: { report } }),
+    });
+    assert.equal((await runCli(dir, 'report')).status, 0);
+    assert.ok(exists(dir, 'quality/sonarqube-report.json'));
+    assert.equal(exists(dir, 'reports'), false);
+
+    const { stdout } = await runCli(dir, 'report', '-f', 'html', '-o', 'out');
+    assert.ok(exists(dir, 'out/sonarqube-report.html'));
+    assert.match(stdout, /file:\/\/\/.*\/out\/sonarqube-report\.html/);
+
+    assert.equal((await runCli(dir, 'report', '-f', 'pdf')).status, 1);
+  });
+
+  test('commit messages are validated', async () => {
+    const dir = createProject({
+      good: 'feat: add login page\n',
+      bad: 'added stuff\n',
+      '.quicklintrc.json': JSON.stringify({ commitlint: { extends: [PRESET] } }),
+    });
+    assert.equal((await runCli(dir, 'commitlint', '--edit', 'good')).status, 0);
+    assert.equal((await runCli(dir, 'commitlint', '--edit', 'bad')).status, 1);
+  });
+});

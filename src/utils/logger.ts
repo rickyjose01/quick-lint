@@ -11,6 +11,11 @@ export const logger = {
     console.log(`${PREFIX} ${chalk.blue('ℹ')} ${message}`);
   },
 
+  /** Like `info`, but on stderr, for messages that must not end up in machine-readable output. */
+  notice(message: string): void {
+    console.error(`${PREFIX} ${chalk.blue('ℹ')} ${message}`);
+  },
+
   success(message: string): void {
     console.log(`${PREFIX} ${chalk.green('✔')} ${message}`);
   },

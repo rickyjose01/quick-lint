@@ -64,21 +64,24 @@ npx quicklint report
 | `quicklint init`                     | Scaffold config file, install deps, set up hooks & IDE |
 | `quicklint lint`                     | Run ESLint + SonarJS analysis                          |
 | `quicklint lint --fix`               | Auto-fix lint issues                                   |
+| `quicklint lint [files...]`          | Lint specific files                                    |
 | `quicklint lint --staged`            | Only lint staged files (for pre-commit hooks)          |
 | `quicklint format`                   | Format all files with Prettier                         |
+| `quicklint format [files...]`        | Format specific files                                  |
+| `quicklint format --staged`          | Only format staged files                               |
 | `quicklint format --check`           | Check formatting without writing                       |
 | `quicklint check`                    | Run all quality checks (lint + format + SonarQube)     |
 | `quicklint report`                   | Generate SonarQube-style HTML report                   |
 | `quicklint report -f json`           | Generate JSON report                                   |
 | `quicklint report -f both`           | Generate both HTML and JSON                            |
 | `quicklint commitlint --edit <file>` | Validate commit message (used by hooks)                |
-| `quicklint eject`                    | Remove all config files and uninstall the package      |
+| `quicklint eject`                    | Remove what quicklint added and uninstall the package  |
 
 ---
 
 ## Configuration
 
-quicklint works out of the box with **zero configuration**. If you need to customize, edit `quicklint.config.js`:
+quicklint works out of the box with **zero configuration**. If you need to customize, edit the config file that `init` created (`quicklint.config.js`, or `quicklint.config.mjs` if your package is not an ES module):
 
 ```js
 /** @type {import('quicklint-react').QuickLintConfig} */
@@ -88,15 +91,15 @@ export default {
     react: true,
     typescript: true,
     rules: {
-      "no-console": "warn",
+      'no-console': 'warn',
     },
-    ignorePatterns: ["node_modules", "dist", "build"],
+    ignorePatterns: ['**/generated/'], // added to the defaults (node_modules, dist, ...)
   },
 
   prettier: {
     semi: true,
     singleQuote: true,
-    trailingComma: "all",
+    trailingComma: 'all',
     tabWidth: 2,
     printWidth: 100,
   },
@@ -114,16 +117,16 @@ export default {
       // Override SonarJS rules
     },
     report: {
-      format: "html", // 'html', 'json', or 'both'
-      outputDir: "./reports",
+      format: 'html', // 'html', 'json', or 'both'
+      outputDir: './reports',
     },
   },
 
   husky: {
     enabled: true,
     hooks: {
-      "pre-commit": "npx lint-staged",
-      "commit-msg": 'npx quicklint commitlint --edit "$1"',
+      'pre-commit': 'npx lint-staged',
+      'commit-msg': 'npx quicklint commitlint --edit "$1"',
     },
   },
 
@@ -131,8 +134,8 @@ export default {
     enabled: true,
     concurrent: true,
     config: {
-      "*.{js,jsx,ts,tsx}": ["eslint --fix", "prettier --write"],
-      "*.{json,md,html,yml,yaml}": ["prettier --write"],
+      '*.{js,jsx,ts,tsx}': ['quicklint lint --fix', 'quicklint format'],
+      '*.{json,md,html,yml,yaml}': ['quicklint format'],
     },
   },
 
@@ -142,9 +145,13 @@ export default {
 };
 ```
 
-Only specify what you want to override — everything else uses production-ready defaults.
+Only specify what you want to override — everything else uses production-ready defaults. Objects are merged with the defaults. Arrays replace them, except for `eslint.ignorePatterns`, which adds to them.
 
-> ⚠️ **After changing Prettier, Husky, or IDE settings** in `quicklint.config.js`, you **must** run `npx quicklint init` again to synchronize the generated config files with your project.
+If the config is invalid, every command stops with an error that names the option.
+
+`quicklint format` also respects `.prettierignore` and `.gitignore`.
+
+> ⚠️ **After changing Prettier, Husky, lint-staged, or IDE settings** in your quicklint config, you **must** run `npx quicklint init` again to synchronize the generated config files with your project.
 
 > 💡 **After changing ESLint or SonarQube rules**, restart the ESLint server in your IDE (`Ctrl+Shift+P` → "ESLint: Restart ESLint Server") for the changes to take effect.
 
@@ -157,13 +164,16 @@ When you run `quicklint init`, it generates thin proxy config files and configur
 | Generated File            | Purpose                                           |
 | ------------------------- | ------------------------------------------------- |
 | `eslint.config.mjs`       | Re-exports ESLint + SonarJS config from quicklint |
+| `.prettierrc.json`        | Prettier options for the editor extension         |
 | `.vscode/settings.json`   | Enables format-on-save, ESLint flat config        |
 | `.vscode/extensions.json` | Recommends ESLint + Prettier extensions           |
+
+Your own files are never overwritten: `init` keeps existing config files, and only adds missing entries to `.vscode/` files and git hooks. What it created is recorded in `.quicklint-state.json`. Commit that file, because `eject` uses it.
 
 The `eslint.config.mjs` proxy is intentionally short — a few lines that import from `quicklint`:
 
 ```js
-import { loadConfig, buildEslintConfig } from "quicklint-react";
+import { loadConfig, buildEslintConfig } from 'quicklint-react';
 const config = await loadConfig();
 export default await buildEslintConfig(config);
 ```
@@ -218,19 +228,14 @@ npx quicklint eject
 npx quicklint eject --keep-deps
 ```
 
-This removes all generated config files (`quicklint.config.js`, `eslint.config.mjs`, `.husky/`) and uninstalls `quicklint` along with its peer dependencies.
+This removes the quicklint config, the generated files, quicklint's commands in your git hooks, and the packages that `init` installed. Files, hooks and packages that you added yourself are kept, and so are the settings in `.vscode/`.
 
 ---
 
 ## Programmatic API
 
 ```js
-import {
-  loadConfig,
-  runEslint,
-  checkFormatting,
-  runSonarAnalysis,
-} from "quicklint-react";
+import { loadConfig, runEslint, checkFormatting, runSonarAnalysis } from 'quicklint-react';
 
 const config = await loadConfig();
 
@@ -253,21 +258,34 @@ const sonarResult = await runSonarAnalysis(config);
 | ESLint                    | ^9.20   | JavaScript/TypeScript linting |
 | Prettier                  | ^3.5    | Code formatting               |
 | Husky                     | ^9.1    | Git hooks                     |
-| Lint-Staged               | ^15.2   | Fast pre-commit formatting    |
+| Lint-Staged               | ^15.5   | Fast pre-commit formatting    |
 | Commitlint                | ^19.6   | Commit message validation     |
-| eslint-plugin-sonarjs     | ^3.0    | SonarQube rules (200+)        |
+| eslint-plugin-sonarjs     | ^4.2    | SonarQube rules (200+)        |
 | eslint-plugin-react       | ^7.37   | React-specific rules          |
 | eslint-plugin-react-hooks | ^5.1    | React hooks rules             |
 | eslint-plugin-jsx-a11y    | ^6.0    | JSX accessibility rules       |
 | typescript-eslint         | ^8.24   | TypeScript support            |
 
-All versions are managed together. Minor upgrades happen automatically. Major upgrades of individual tools are released as major versions of quicklint.
+`init` installs these versions, which are tested together. Versions that your project already has are not changed.
+
+---
+
+## Upgrading from 1.x
+
+The [changelog](https://github.com/rickyjose01/quick-lint/blob/main/CHANGELOG.md) lists every change. The most important ones:
+
+- Arrays in your config now replace the defaults instead of adding to them, except for `eslint.ignorePatterns`.
+- An invalid config is now an error. Before, quicklint used the defaults without failing.
+- `.jsx` files are now linted, so new issues may show up.
+- `check` now fails when a tool crashes or a file cannot be parsed.
+- `eslint.extends` never had an effect and has been removed.
+- Run `npx quicklint init` once to update the generated files and record what quicklint manages. If `.husky/pre-commit` contains an `npm test` line that you did not add, delete it: it came from 1.x.
 
 ---
 
 ## Requirements
 
-- Node.js >= 18
+- Node.js >= 18.18
 - Git (for Husky hooks)
 
 ---

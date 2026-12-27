@@ -1,10 +1,7 @@
 /**
  * quicklint CLI — main entry point
  */
-import { readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import * as path from 'node:path';
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 import chalk from 'chalk';
 import { initCommand } from './commands/init.js';
 import { lintCommand } from './commands/lint.js';
@@ -12,12 +9,9 @@ import { formatCommand } from './commands/format.js';
 import { checkCommand } from './commands/check.js';
 import { reportCommand } from './commands/report.js';
 import { ejectCommand } from './commands/eject.js';
-import { loadConfig } from '../config/loader.js';
-import { lintCommitMessageFromFile } from '../adapters/commitlint.js';
+import { commitlintCommand } from './commands/commitlint.js';
 import { logger } from '../utils/logger.js';
-
-const pkgPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'package.json');
-const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version: string };
+import { getPackageInfo } from '../utils/package-info.js';
 
 const program = new Command();
 
@@ -26,23 +20,12 @@ program
   .description(
     `${chalk.hex('#7c3aed')('⚡ Quicklint')} — Unified code quality orchestrator for React`,
   )
-  .version(pkg.version);
-
-// ─── init ──────────────────────────────────────────────────
+  .version(getPackageInfo().version);
 
 program
   .command('init')
   .description('Initialize quicklint in your project')
-  .action(async () => {
-    try {
-      await initCommand();
-    } catch (error) {
-      logger.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  });
-
-// ─── lint ──────────────────────────────────────────────────
+  .action(async () => initCommand());
 
 program
   .command('lint')
@@ -50,120 +33,55 @@ program
   .option('--fix', 'Automatically fix problems')
   .option('--staged', 'Only lint staged files')
   .argument('[files...]', 'Specific files to lint')
-  .action(async (files: string[], options: { fix?: boolean; staged?: boolean }) => {
-    try {
-      await lintCommand({ ...options, files: files.length > 0 ? files : undefined });
-    } catch (error) {
-      logger.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  });
-
-// ─── format ────────────────────────────────────────────────
+  .action(async (files: string[], options: { fix?: boolean; staged?: boolean }) =>
+    lintCommand({ ...options, files }),
+  );
 
 program
   .command('format')
   .description('Format code with Prettier')
   .option('--check', 'Check formatting without writing')
   .option('--staged', 'Only format staged files')
-  .action(async (options: { check?: boolean; staged?: boolean }) => {
-    try {
-      await formatCommand(options);
-    } catch (error) {
-      logger.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  });
-
-// ─── check ─────────────────────────────────────────────────
+  .argument('[files...]', 'Specific files to format')
+  .action(async (files: string[], options: { check?: boolean; staged?: boolean }) =>
+    formatCommand({ ...options, files }),
+  );
 
 program
   .command('check')
   .description('Run all quality checks (lint + format check + SonarQube)')
-  .action(async () => {
-    try {
-      await checkCommand();
-    } catch (error) {
-      logger.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  });
-
-// ─── report ────────────────────────────────────────────────
+  .action(async () => checkCommand());
 
 program
   .command('report')
   .description('Generate SonarQube-style analysis report')
-  .option('-f, --format <format>', 'Report format: html, json, both', 'html')
-  .option('-o, --output <dir>', 'Output directory', './reports')
-  .action(async (options: { format?: string; output?: string }) => {
-    try {
-      await reportCommand(options);
-    } catch (error) {
-      logger.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  });
-
-// ─── commitlint (used by git hooks) ───────────────────────
+  // No defaults here: they would hide the values from the config file
+  .addOption(
+    new Option('-f, --format <format>', 'Report format (default: from config, or html)').choices([
+      'html',
+      'json',
+      'both',
+    ]),
+  )
+  .option('-o, --output <dir>', 'Output directory (default: from config, or ./reports)')
+  .action(async (options: { format?: string; output?: string }) => reportCommand(options));
 
 program
   .command('commitlint')
   .description('Lint commit message (used by git hooks)')
-  .option('--edit <file>', 'Path to the commit message file')
-  .action(async (options: { edit?: string }) => {
-    try {
-      if (!options.edit) {
-        logger.error('--edit <file> is required');
-        process.exitCode = 1;
-        return;
-      }
-
-      const config = await loadConfig();
-      const result = await lintCommitMessageFromFile(config, options.edit);
-
-      if (!result.valid) {
-        logger.error('Commit message does not follow conventions:');
-        for (const err of result.errors) {
-          logger.error(`  ✖ ${err}`);
-        }
-        for (const warn of result.warnings) {
-          logger.warn(`  ⚠ ${warn}`);
-        }
-        logger.blank();
-        logger.info('Expected format: type(scope): subject');
-        logger.info('Examples: feat(auth): add login page');
-        logger.info('          fix(api): handle null response');
-        process.exitCode = 1;
-      } else {
-        if (result.warnings.length > 0) {
-          for (const warn of result.warnings) {
-            logger.warn(`  ⚠ ${warn}`);
-          }
-        }
-        logger.success('Commit message is valid ✔');
-      }
-    } catch (error) {
-      logger.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  });
-
-// ─── eject ─────────────────────────────────────────────────
+  .requiredOption('--edit <file>', 'Path to the commit message file')
+  .action(async (options: { edit: string }) => commitlintCommand(options.edit));
 
 program
   .command('eject')
-  .description('Remove all quicklint config files and uninstall the package')
+  .description('Remove everything quicklint added and uninstall the package')
   .option('--dry-run', 'Preview changes without making them')
   .option('--keep-deps', 'Keep peer dependencies installed')
-  .action(async (options: { dryRun?: boolean; keepDeps?: boolean }) => {
-    try {
-      await ejectCommand(options);
-    } catch (error) {
-      logger.error(error instanceof Error ? error.message : String(error));
-      process.exitCode = 1;
-    }
-  });
+  .action(async (options: { dryRun?: boolean; keepDeps?: boolean }) => ejectCommand(options));
 
-// Parse and run
-program.parse();
+try {
+  await program.parseAsync();
+} catch (error) {
+  logger.error(error instanceof Error ? error.message : String(error));
+  process.exitCode = 1;
+}

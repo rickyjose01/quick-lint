@@ -1,10 +1,11 @@
 /**
  * Lint-staged adapter
  */
-import { promises as fs } from 'node:fs';
-import * as path from 'node:path';
 import type { QuickLintConfig } from '../types/index.js';
+import { removeGeneratedJson, writeGeneratedJson } from '../utils/generated-file.js';
 import { logger } from '../utils/logger.js';
+
+const CONFIG_FILE = '.lintstagedrc.json';
 
 /**
  * Write .lintstagedrc.json
@@ -12,25 +13,15 @@ import { logger } from '../utils/logger.js';
 export async function setupLintStaged(config: QuickLintConfig): Promise<void> {
   if (!config.lintStaged.enabled) {
     logger.info('Lint-staged is disabled');
+    await removeLintStaged(config);
     return;
   }
-
-  const cwd = process.cwd();
-  const filePath = path.join(cwd, '.lintstagedrc.json');
-
-  await fs.writeFile(filePath, `${JSON.stringify(config.lintStaged.config, null, 2)}\n`, 'utf8');
-  logger.success('Created .lintstagedrc.json');
+  await writeGeneratedJson(process.cwd(), CONFIG_FILE, config.lintStaged.config, config);
 }
 
 /**
- * Remove lint-staged configs
+ * Remove the generated lint-staged config
  */
-export async function removeLintStaged(): Promise<void> {
-  const cwd = process.cwd();
-  try {
-    await fs.unlink(path.join(cwd, '.lintstagedrc.json'));
-    logger.success('Removed .lintstagedrc.json');
-  } catch {
-    // Ignored
-  }
+export async function removeLintStaged(config: QuickLintConfig, dryRun = false): Promise<void> {
+  await removeGeneratedJson(process.cwd(), CONFIG_FILE, config.lintStaged.config, dryRun);
 }

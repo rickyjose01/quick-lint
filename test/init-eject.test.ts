@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import semver from 'semver';
+import { getMissingPeers } from '../src/cli/commands/init.js';
+import { getPackageInfo } from '../src/utils/package-info.js';
+import { createProject, exists, git, read, runCli, writeFiles } from './helpers.js';
+
+/** A project that needs nothing from the registry, so that `init` works offline. */
+function createHost(files: Record<string, string> = {}): string {
+  const dir = createProject({
+    'package.json': JSON.stringify({
+      name: 'host',
+      devDependencies: getPackageInfo().peerDependencies,
+    }),
+    'node_modules/quicklint-react/package.json': '{}',
+    ...files,
+  });
+  git(dir, 'init', '-q');
+  return dir;
+}
+
+test('missing peers are requested with the version quicklint is tested with', () => {
+  const peerDependencies = { eslint: '>=9', husky: '^9.0.0' };
+  const devDependencies = { eslint: '^9.20.1', husky: '^9.1.7' };
+  const host = { dependencies: { husky: '9' } };
+  assert.deepEqual(getMissingPeers(host, { peerDependencies, devDependencies }), [
+    { name: 'eslint', spec: 'eslint@^9.20.1' },
+  ]);
+});
+
+test('every peer dependency is tested, within its supported range', () => {
+  const { peerDependencies, devDependencies } = getPackageInfo();
+  for (const [name, range] of Object.entries(peerDependencies)) {
+    assert.ok(semver.subset(devDependencies[name], range), name);
+  }
+});
+
+test('init twice, then an eject preview, keeps everything the user wrote', async () => {
+  const own = {
+    '.husky/pre-commit': 'npm run my-check\n',
+    'eslint.config.mjs': 'export default [];\n',
+    '.vscode/settings.json': '{\n  // mine\n  "editor.tabSize": 4\n}\n',
+  };
+  const dir = createHost(own);
+
+  for (let i = 0; i < 2; i++) {
+    const { status, stderr } = await runCli(dir, 'init');
+    assert.equal(status, 0, stderr);
+  }
+  assert.equal(read(dir, '.husky/pre-commit'), 'npm run my-check\nnpx lint-staged\n');
+  assert.equal(read(dir, 'eslint.config.mjs'), own['eslint.config.mjs']);
+  assert.match(read(dir, '.vscode/settings.json'), /\/\/ mine/);
+
+  const preview = await runCli(dir, 'eject', '--dry-run');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.match(preview.stdout, /Would remove \.lintstagedrc\.json/);
+  assert.match(preview.stdout, /Would remove quicklint\.config\.mjs/);
+  assert.match(preview.stdout, /Kept eslint\.config\.mjs/);
+  // The project already had every peer dependency, so none of them may be uninstalled
+  assert.doesNotMatch(preview.stdout, /• eslint/);
+  assert.ok(exists(dir, 'quicklint.config.mjs'));
+});
+
+test('init keeps an existing config in any supported format', async () => {
+  const dir = createHost({ '.quicklintrc.json': '{ "husky": { "enabled": false } }' });
+  assert.equal((await runCli(dir, 'init')).status, 0);
+  assert.equal(exists(dir, 'quicklint.config.mjs'), false);
+  assert.equal(exists(dir, '.husky'), false);
+});
+
+test('init creates a .js config only in ES module packages', async () => {
+  const dir = createHost();
+  const pkg = JSON.parse(read(dir, 'package.json'));
+  writeFiles(dir, { 'package.json': JSON.stringify({ ...pkg, type: 'module' }) });
+  assert.equal((await runCli(dir, 'init')).status, 0);
+  assert.ok(exists(dir, 'quicklint.config.js'));
+});

@@ -9,15 +9,12 @@ import { logger } from '../utils/logger.js';
 /**
  * Write SonarQube report as JSON
  */
-export async function writeJsonReport(
-    report: SonarReport,
-    outputDir: string
-): Promise<string> {
-    await fs.mkdir(outputDir, { recursive: true });
+export async function writeJsonReport(report: SonarReport, outputDir: string): Promise<string> {
+  await fs.mkdir(outputDir, { recursive: true });
 
-    const filePath = path.join(outputDir, 'sonarqube-report.json');
-    await fs.writeFile(filePath, JSON.stringify(report, null, 2), 'utf8');
+  const filePath = path.join(outputDir, 'sonarqube-report.json');
+  await fs.writeFile(filePath, JSON.stringify(report, null, 2), 'utf8');
 
-    logger.success(`JSON report written to ${filePath}`);
-    return filePath;
+  logger.success(`JSON report written to ${filePath}`);
+  return filePath;
 }

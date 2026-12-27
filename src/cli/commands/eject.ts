@@ -1,151 +1,59 @@
 /**
- * `eject` command — removes all quicklint generated config files
- * and uninstalls the package from the host project.
+ * `eject` command — removes what quicklint added to the project and uninstalls the package.
+ *
+ * Files, hooks and packages that quicklint did not create are kept.
  */
-import { promises as fs, readFileSync } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { removeHusky } from '../../adapters/husky.js';
+import { removeLintStaged } from '../../adapters/lint-staged.js';
+import { defaultConfig } from '../../config/defaults.js';
+import { CONFIG_FILES, loadConfig } from '../../config/loader.js';
 import { removeIdeConfigs } from '../../ide/config-emitter.js';
+import type { QuickLintConfig } from '../../types/index.js';
+import { removeFile } from '../../utils/generated-file.js';
 import { logger } from '../../utils/logger.js';
+import { runNpm } from '../../utils/npm.js';
+import { getPackageInfo, PACKAGE_NAME } from '../../utils/package-info.js';
 import { withSpinner } from '../../utils/spinner.js';
+import { readState, STATE_FILE } from '../../utils/state.js';
 import chalk from 'chalk';
 
-/**
- * All possible quicklint config file names (cosmiconfig search places).
- */
-const CONFIG_FILES = [
-  'quicklint.config.js',
-  'quicklint.config.cjs',
-  'quicklint.config.mjs',
-  'quicklint.config.json',
-  '.quicklintrc',
-  '.quicklintrc.json',
-  '.quicklintrc.js',
-  '.quicklintrc.cjs',
-];
-
-/**
- * Read quicklint's own peerDependencies from its package.json.
- */
-function getQuickLintPeerDeps(): string[] {
+/** A broken config must not prevent removing quicklint. */
+async function loadConfigOrDefaults(): Promise<QuickLintConfig> {
   try {
-    const pkgPath = path.resolve(process.cwd(), 'node_modules', 'quicklint-react', 'package.json');
-    const raw = JSON.parse(readFileSync(pkgPath, 'utf8'));
-    return Object.keys(raw.peerDependencies ?? {});
-  } catch {
-    return [];
+    return await loadConfig();
+  } catch (error) {
+    logger.warn(error instanceof Error ? error.message : String(error));
+    logger.warn('Continuing with the default config');
+    return defaultConfig;
   }
 }
 
-/**
- * Remove all quicklint config files from the project root.
- */
-async function removeConfigFiles(cwd: string, dryRun: boolean): Promise<string[]> {
-  const removed: string[] = [];
-
-  for (const file of CONFIG_FILES) {
-    const filePath = path.join(cwd, file);
-    try {
-      await fs.access(filePath);
-      if (!dryRun) {
-        await fs.unlink(filePath);
-      }
-      removed.push(file);
-    } catch {
-      // File doesn't exist
-    }
-  }
-
-  return removed;
-}
-
-/**
- * Uninstall quicklint and its peer dependencies.
- */
-function uninstallPackages(keepDeps: boolean, dryRun: boolean): string[] {
-  const packages = ['quicklint-react'];
-
-  if (!keepDeps) {
-    const peers = getQuickLintPeerDeps();
-    packages.push(...peers);
-  }
-
-  if (!dryRun) {
-    try {
-      const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-      const result = spawnSync(npmCmd, ['uninstall', ...packages], {
-        cwd: process.cwd(),
-        stdio: 'inherit',
-        shell: process.platform === 'win32',
-      });
-      if (result.error || result.status !== 0) {
-        throw new Error('Uninstall failed');
-      }
-    } catch {
-      logger.warn('Some packages could not be uninstalled automatically.');
-      logger.info(`Try manually: npm uninstall ${packages.join(' ')}`);
-    }
-  }
-
-  return packages;
-}
-
-async function removeIdeProxyConfigsDryRun(cwd: string): Promise<void> {
-  const ideFiles = ['eslint.config.mjs', '.prettierrc.mjs', '.prettierrc.json', 'commitlint.config.cjs'];
-  for (const file of ideFiles) {
-    try {
-      await fs.access(path.join(cwd, file));
-      logger.success(`Would remove ${file}`);
-    } catch {
-      // Doesn't exist
-    }
+async function removeQuicklintFiles(cwd: string, dryRun: boolean): Promise<void> {
+  for (const name of [...CONFIG_FILES, STATE_FILE]) {
+    const exists = await fs.access(path.join(cwd, name)).then(
+      () => true,
+      () => false,
+    );
+    if (exists) await removeFile(cwd, name, dryRun);
   }
 }
 
-async function removeHuskyDryRun(cwd: string): Promise<void> {
-  try {
-    await fs.access(path.join(cwd, '.husky'));
-    logger.success('Would remove .husky/ directory');
-  } catch {
-    logger.info('No .husky/ directory found');
-  }
-}
-
-function printUninstallPreview(keepDeps: boolean): void {
-  const packages = ['quicklint-react'];
-  if (!keepDeps) {
-    packages.push(...getQuickLintPeerDeps());
-  }
-  logger.info(chalk.bold('Would uninstall:'));
-  for (const pkg of packages) {
-    logger.info(`  • ${pkg}`);
-  }
-}
-
-function printRemovedConfigs(removedConfigs: string[], dryRun: boolean): void {
-  if (removedConfigs.length > 0) {
-    for (const file of removedConfigs) {
-      logger.success(`${dryRun ? 'Would remove' : 'Removed'} ${file}`);
-    }
-  } else {
-    logger.info('No quicklint config files found');
-  }
-}
-
-function printEjectSummary(dryRun: boolean): void {
-  logger.blank();
+function uninstallPackages(packages: string[], dryRun: boolean): void {
   if (dryRun) {
-    logger.header('Dry run complete — no changes were made');
-    logger.blank();
-    logger.info(`Run ${chalk.bold('npx quicklint eject')} to perform the actual eject.`);
-  } else {
-    logger.header('quicklint has been ejected! 👋');
-    logger.blank();
-    logger.info('All quicklint config files and dependencies have been removed.');
-    logger.info('Your project is now free of quicklint configuration.');
+    logger.info(chalk.bold('Would uninstall:'));
+    for (const pkg of packages) logger.info(`  • ${pkg}`);
+    return;
   }
-  logger.blank();
+
+  try {
+    runNpm(process.cwd(), ['uninstall', ...packages], 'inherit');
+  } catch {
+    logger.warn('Some packages could not be uninstalled automatically');
+    logger.info(`Try manually: npm uninstall ${packages.join(' ')}`);
+    process.exitCode = 1;
+  }
 }
 
 export async function ejectCommand(options: {
@@ -155,47 +63,45 @@ export async function ejectCommand(options: {
   const cwd = process.cwd();
   const dryRun = options.dryRun ?? false;
 
-  if (dryRun) {
-    logger.header('Eject Preview (dry run — no changes will be made)');
-  } else {
-    logger.header('Ejecting quicklint');
-  }
-  logger.blank();
-
-  // 1. Remove quicklint config files
-  const removedConfigs = await withSpinner('Removing quicklint config files', async () =>
-    removeConfigFiles(cwd, dryRun),
+  logger.header(
+    dryRun ? 'Eject preview (dry run — no changes will be made)' : 'Ejecting quicklint',
   );
-  printRemovedConfigs(removedConfigs, dryRun);
-
-  // 2. Remove IDE proxy config files (eslint.config.mjs, .prettierrc.json, commitlint.config.cjs)
-  await withSpinner('Removing IDE proxy config files', async () => {
-    if (!dryRun) {
-      await removeIdeConfigs();
-    } else {
-      await removeIdeProxyConfigsDryRun(cwd);
-    }
-  });
-
-  // 3. Remove .husky directory
-  await withSpinner('Removing Husky git hooks', async () => {
-    if (!dryRun) {
-      await removeHusky();
-    } else {
-      await removeHuskyDryRun(cwd);
-    }
-  });
-
-  // 4. Uninstall packages
   logger.blank();
-  if (dryRun) {
-    printUninstallPreview(options.keepDeps ?? false);
-  } else {
-    await withSpinner('Uninstalling packages', async () => {
-      uninstallPackages(options.keepDeps ?? false, false);
-    });
+
+  // Read everything that later steps need before deleting it
+  const config = await loadConfigOrDefaults();
+  const state = await readState(cwd);
+  const peers = Object.keys(getPackageInfo().peerDependencies);
+
+  const huskyUnused = await withSpinner('Removing git hooks', async () =>
+    removeHusky(config, dryRun),
+  );
+  await withSpinner('Removing generated config files', async () => {
+    await removeLintStaged(config, dryRun);
+    await removeIdeConfigs(config, dryRun);
+    await removeQuicklintFiles(cwd, dryRun);
+  });
+
+  logger.blank();
+  const installed = options.keepDeps ? [] : (state?.installedPackages ?? []);
+  // Only names from our own list are passed on to npm
+  const removable = installed.filter(
+    (name) => peers.includes(name) && (huskyUnused || name !== 'husky'),
+  );
+  uninstallPackages([PACKAGE_NAME, ...removable], dryRun);
+
+  if (!state && !options.keepDeps) {
+    logger.info('There is no record of which packages init installed, so they were kept.');
+    logger.info(`Remove those you do not need: npm uninstall ${peers.join(' ')}`);
   }
 
-  // 5. Print summary
-  printEjectSummary(dryRun);
+  logger.blank();
+  if (dryRun) {
+    logger.header('Dry run complete — no changes were made');
+    logger.info(`Run ${chalk.bold('npx quicklint eject')} to perform the actual eject.`);
+  } else {
+    logger.header('quicklint has been ejected! 👋');
+    logger.info('Editor settings in .vscode/ were kept.');
+  }
+  logger.blank();
 }

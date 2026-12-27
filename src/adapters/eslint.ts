@@ -6,6 +6,8 @@ import type { QuickLintConfig, LintResult, FileResult } from '../types/index.js'
 import { logger } from '../utils/logger.js';
 import { getStagedFiles } from '../utils/git.js';
 
+const LINTABLE_FILE = /\.([cm]?[jt]s|[jt]sx)$/;
+
 /**
  * Build the TypeScript plugin configuration or just the parser.
  */
@@ -116,6 +118,9 @@ export async function buildEslintConfig(config: QuickLintConfig): Promise<Linter
     },
   });
 
+  // ESLint only picks up .js, .mjs and .cjs by itself. This entry adds .jsx
+  flatConfig.push({ files: ['**/*.{js,jsx,mjs,cjs}'] });
+
   // TypeScript support via typescript-eslint
   flatConfig.push(...(await buildTypeScriptConfig(config)));
 
@@ -182,6 +187,9 @@ export async function runEslint(
     overrideConfig: flatConfig,
     fix: options.fix ?? false,
     cwd: process.cwd(),
+    // A project without lintable files is fine, but a misspelled file name is not
+    errorOnUnmatchedPattern: Boolean(options.files?.length),
+    warnIgnored: false,
   });
 
   // Determine which files to lint
@@ -189,7 +197,7 @@ export async function runEslint(
   if (options.files && options.files.length > 0) {
     patterns = options.files;
   } else if (options.staged) {
-    patterns = await getStagedFiles();
+    patterns = getStagedFiles().filter((file) => LINTABLE_FILE.test(file));
     if (patterns.length === 0) {
       logger.info('No staged files to lint');
       return {
