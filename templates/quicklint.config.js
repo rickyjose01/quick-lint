@@ -1,7 +1,7 @@
 // quicklint Configuration
 // Docs: https://github.com/rickyjose01/quick-lint#configuration
 // 
-// ⚠️ NOTE: If you change Prettier, Husky, or IDE Configs below, you MUST run
+// ⚠️ NOTE: If you change Prettier, Husky, lint-staged, or IDE configs below, you MUST run
 // `npx quicklint init` again for the changes to synchronize with your project.
 
 /** @type {import('quicklint-react').QuickLintConfig} */
@@ -18,7 +18,8 @@ export default {
             // 'eqeqeq': 'off',              // Allow == instead of ===
             // 'no-param-reassign': 'off',    // Allow parameter reassignment
         },
-        ignorePatterns: ['node_modules', 'dist', 'build', '.next', 'coverage'],
+        // Added to the defaults: node_modules, dist, build, .next, coverage and *.min.js
+        ignorePatterns: [],
     },
 
     // Prettier configuration
