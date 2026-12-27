@@ -12,12 +12,20 @@ export function createSpinner(text: string): Ora {
   });
 }
 
-export async function withSpinner<T>(text: string, fn: () => Promise<T>): Promise<T> {
+/**
+ * Show a spinner while `fn` runs. It ends as failed when `fn` throws, or when `isSuccess` says so.
+ */
+export async function withSpinner<T>(
+  text: string,
+  fn: () => Promise<T>,
+  isSuccess: (result: T) => boolean = () => true,
+): Promise<T> {
   const spinner = createSpinner(text);
   spinner.start();
   try {
     const result = await fn();
-    spinner.succeed();
+    if (isSuccess(result)) spinner.succeed();
+    else spinner.fail();
     return result;
   } catch (error) {
     spinner.fail();

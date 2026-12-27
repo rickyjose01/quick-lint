@@ -66,9 +66,27 @@ async function setPrepareScript(cwd: string, text: string, value?: string): Prom
   await fs.writeFile(path.join(cwd, PACKAGE_JSON), updated, 'utf8');
 }
 
+/**
+ * Whether the project has husky. Without it, a "prepare" script that runs husky would make
+ * every install fail.
+ */
+async function hasHusky(cwd: string): Promise<boolean> {
+  try {
+    createRequire(path.join(cwd, PACKAGE_JSON)).resolve('husky');
+    return true;
+  } catch {
+    const text = await readTextIfExists(path.join(cwd, PACKAGE_JSON));
+    const pkg = (text === null ? null : parseJsonObject(text)) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    } | null;
+    return Boolean(pkg?.devDependencies?.husky ?? pkg?.dependencies?.husky);
+  }
+}
+
 async function addPrepareScript(cwd: string): Promise<void> {
   const pkg = await getPrepareScript(cwd);
-  if (!pkg) return;
+  if (!pkg || !(await hasHusky(cwd))) return;
 
   if (!pkg.prepare) {
     await setPrepareScript(cwd, pkg.text, PREPARE_COMMAND);

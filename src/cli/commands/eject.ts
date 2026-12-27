@@ -13,8 +13,13 @@ import { removeIdeConfigs } from '../../ide/config-emitter.js';
 import type { QuickLintConfig } from '../../types/index.js';
 import { removeFile } from '../../utils/generated-file.js';
 import { logger } from '../../utils/logger.js';
-import { runNpm } from '../../utils/npm.js';
 import { getPackageInfo, PACKAGE_NAME } from '../../utils/package-info.js';
+import {
+  detectPackageManager,
+  formatCommand,
+  runPackageManager,
+  type PackageManager,
+} from '../../utils/package-manager.js';
 import { withSpinner } from '../../utils/spinner.js';
 import { readState, STATE_FILE } from '../../utils/state.js';
 import chalk from 'chalk';
@@ -40,18 +45,19 @@ async function removeQuicklintFiles(cwd: string, dryRun: boolean): Promise<void>
   }
 }
 
-function uninstallPackages(packages: string[], dryRun: boolean): void {
+function uninstallPackages(manager: PackageManager, packages: string[], dryRun: boolean): void {
   if (dryRun) {
     logger.info(chalk.bold('Would uninstall:'));
     for (const pkg of packages) logger.info(`  • ${pkg}`);
     return;
   }
 
+  const args = [...manager.remove, ...packages];
   try {
-    runNpm(process.cwd(), ['uninstall', ...packages], 'inherit');
+    runPackageManager(process.cwd(), manager, args, 'inherit');
   } catch {
     logger.warn('Some packages could not be uninstalled automatically');
-    logger.info(`Try manually: npm uninstall ${packages.join(' ')}`);
+    logger.info(`Try manually: ${formatCommand(manager, args)}`);
     process.exitCode = 1;
   }
 }
@@ -72,6 +78,7 @@ export async function ejectCommand(options: {
   const config = await loadConfigOrDefaults();
   const state = await readState(cwd);
   const peers = Object.keys(getPackageInfo().peerDependencies);
+  const manager = await detectPackageManager(cwd);
 
   const huskyUnused = await withSpinner('Removing git hooks', async () =>
     removeHusky(config, dryRun),
@@ -88,11 +95,12 @@ export async function ejectCommand(options: {
   const removable = installed.filter(
     (name) => peers.includes(name) && (huskyUnused || name !== 'husky'),
   );
-  uninstallPackages([PACKAGE_NAME, ...removable], dryRun);
+  uninstallPackages(manager, [PACKAGE_NAME, ...removable], dryRun);
 
   if (!state && !options.keepDeps) {
     logger.info('There is no record of which packages init installed, so they were kept.');
-    logger.info(`Remove those you do not need: npm uninstall ${peers.join(' ')}`);
+    const command = formatCommand(manager, [...manager.remove, ...peers]);
+    logger.info(`Remove those you do not need: ${command}`);
   }
 
   logger.blank();

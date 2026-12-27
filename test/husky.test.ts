@@ -11,7 +11,8 @@ import { defaultConfig } from '../src/config/defaults.js';
 import { updateState } from '../src/utils/state.js';
 import { configWith, enterProject, exists, git, read, writeFiles } from './helpers.js';
 
-const PACKAGE = '{\n  "name": "host",\n  "scripts": {\n    "build": "vite build"\n  }\n}\n';
+const PACKAGE =
+  '{\n  "name": "host",\n  "scripts": {\n    "build": "vite build"\n  },\n  "devDependencies": {\n    "husky": "^9.0.0"\n  }\n}\n';
 const PACKAGE_JSON = 'package.json';
 const PRE_COMMIT = '.husky/pre-commit';
 const COMMIT_MSG_FILE = '.husky/commit-msg';
@@ -42,6 +43,13 @@ test('a new project gets hooks without "npm test"', async () => {
   await setupHusky(defaultConfig);
   assert.equal(read(dir, PRE_COMMIT), '#!/usr/bin/env sh\nnpx lint-staged\n');
   assert.equal(JSON.parse(read(dir, PACKAGE_JSON)).scripts.prepare, 'husky');
+});
+
+test('no prepare script is added when husky is not installed', async () => {
+  const pkg = '{\n  "name": "host"\n}\n';
+  writeFiles(dir, { [PACKAGE_JSON]: pkg });
+  await setupHusky(defaultConfig);
+  assert.equal(read(dir, PACKAGE_JSON), pkg);
 });
 
 test('existing hooks survive repeated setup and removal', async () => {

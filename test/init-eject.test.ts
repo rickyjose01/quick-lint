@@ -6,14 +6,18 @@ import { defaultConfig } from '../src/config/defaults.js';
 import { getPackageInfo } from '../src/utils/package-info.js';
 import { createProject, exists, git, read, runCli, writeFiles } from './helpers.js';
 
+const PACKAGE_JSON = 'package.json';
+const UNREACHABLE = 'registry=http://127.0.0.1:9/\nfetch-retries=0\n';
+
 const LINT_STAGED_FILE = '.lintstagedrc.json';
+const CONFIG_FILE = 'quicklint.config.mjs';
 const SCRIPTS = '*.{js,jsx,ts,tsx}';
 const PRETTIER = 'prettier --write';
 
 /** A project that needs nothing from the registry, so that `init` works offline. */
 function createHost(files: Record<string, string> = {}): string {
   const dir = createProject({
-    'package.json': JSON.stringify({
+    [PACKAGE_JSON]: JSON.stringify({
       name: 'host',
       devDependencies: getPackageInfo().peerDependencies,
     }),
@@ -63,7 +67,7 @@ test('init twice, then an eject preview, keeps everything the user wrote', async
   assert.match(preview.stdout, /Kept eslint\.config\.mjs/);
   // The project already had every peer dependency, so none of them may be uninstalled
   assert.doesNotMatch(preview.stdout, /• eslint/);
-  assert.ok(exists(dir, 'quicklint.config.mjs'));
+  assert.ok(exists(dir, CONFIG_FILE));
 });
 
 /** What `init` of quicklint 1.0.2 wrote with its default config. */
@@ -128,17 +132,56 @@ test('a new project keeps a lint-staged config that looks like the one of 1.x', 
   assert.deepEqual(JSON.parse(read(dir, LINT_STAGED_FILE)), LEGACY_LINT_STAGED);
 });
 
+test('init fails when packages cannot be installed', async () => {
+  const pkg = '{\n  "name": "host"\n}\n';
+  const dir = createHost({ [PACKAGE_JSON]: pkg, '.npmrc': UNREACHABLE });
+  const { status, stdout, stderr } = await runCli(dir, 'init');
+  assert.equal(status, 1);
+  assert.match(stderr, /The setup is not complete/);
+  assert.match(stdout, /Try manually: npm install --save-dev/);
+  assert.doesNotMatch(stdout, /quicklint is ready/);
+  // Otherwise every later install would fail, because husky is missing
+  assert.equal(read(dir, PACKAGE_JSON), pkg);
+});
+
+test('init tells about existing Prettier and lint-staged configs', async () => {
+  const dir = createHost({ '.prettierrc': 'semi: false\n', 'lint-staged.config.mjs': '' });
+  const { status, stdout } = await runCli(dir, 'init');
+  assert.equal(status, 0);
+  assert.match(stdout, /do not use your \.prettierrc\. Copy its options/);
+  assert.match(stdout, /Kept your own lint-staged config in lint-staged\.config\.mjs/);
+  assert.equal(exists(dir, '.prettierrc.json'), false);
+  assert.equal(exists(dir, LINT_STAGED_FILE), false);
+});
+
+test('init tells about Prettier and lint-staged settings in package.json', async () => {
+  const dir = createHost();
+  const pkg = { ...JSON.parse(read(dir, PACKAGE_JSON)), prettier: {}, 'lint-staged': {} };
+  writeFiles(dir, { [PACKAGE_JSON]: JSON.stringify(pkg) });
+  const { stdout } = await runCli(dir, 'init');
+  assert.match(stdout, /do not use your package\.json/);
+  assert.match(stdout, /lint-staged config in package\.json/);
+});
+
+test('init does not add a second config next to quicklint.config.ts', async () => {
+  const dir = createHost({ 'quicklint.config.ts': 'export default {};\n' });
+  const { status, stderr } = await runCli(dir, 'init');
+  assert.equal(status, 1);
+  assert.match(stderr, /quicklint\.config\.ts is not supported/);
+  assert.equal(exists(dir, CONFIG_FILE), false);
+});
+
 test('init keeps an existing config in any supported format', async () => {
   const dir = createHost({ '.quicklintrc.json': '{ "husky": { "enabled": false } }' });
   assert.equal((await runCli(dir, 'init')).status, 0);
-  assert.equal(exists(dir, 'quicklint.config.mjs'), false);
+  assert.equal(exists(dir, CONFIG_FILE), false);
   assert.equal(exists(dir, '.husky'), false);
 });
 
 test('init creates a .js config only in ES module packages', async () => {
   const dir = createHost();
-  const pkg = JSON.parse(read(dir, 'package.json'));
-  writeFiles(dir, { 'package.json': JSON.stringify({ ...pkg, type: 'module' }) });
+  const pkg = JSON.parse(read(dir, PACKAGE_JSON));
+  writeFiles(dir, { [PACKAGE_JSON]: JSON.stringify({ ...pkg, type: 'module' }) });
   assert.equal((await runCli(dir, 'init')).status, 0);
   assert.ok(exists(dir, 'quicklint.config.js'));
 });
