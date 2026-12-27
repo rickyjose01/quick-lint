@@ -2,8 +2,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import semver from 'semver';
 import { getMissingPeers } from '../src/cli/commands/init.js';
+import { defaultConfig } from '../src/config/defaults.js';
 import { getPackageInfo } from '../src/utils/package-info.js';
 import { createProject, exists, git, read, runCli, writeFiles } from './helpers.js';
+
+const LINT_STAGED_FILE = '.lintstagedrc.json';
+const SCRIPTS = '*.{js,jsx,ts,tsx}';
+const PRETTIER = 'prettier --write';
 
 /** A project that needs nothing from the registry, so that `init` works offline. */
 function createHost(files: Record<string, string> = {}): string {
@@ -59,6 +64,68 @@ test('init twice, then an eject preview, keeps everything the user wrote', async
   // The project already had every peer dependency, so none of them may be uninstalled
   assert.doesNotMatch(preview.stdout, /• eslint/);
   assert.ok(exists(dir, 'quicklint.config.mjs'));
+});
+
+/** What `init` of quicklint 1.0.2 wrote with its default config. */
+const LEGACY_LINT_STAGED = {
+  [SCRIPTS]: ['eslint --fix', PRETTIER],
+  '*.{json,md,html,yml,yaml}': [PRETTIER],
+};
+
+function legacyProject(lintStaged: object, config: object = {}): string {
+  return createHost({
+    '.quicklintrc.json': JSON.stringify({ prettier: {}, ...config }),
+    [LINT_STAGED_FILE]: `${JSON.stringify(lintStaged, null, 2)}\n`,
+  });
+}
+
+test('upgrading from 1.x updates its lint-staged config', async () => {
+  const dir = legacyProject(LEGACY_LINT_STAGED);
+  const { status, stdout, stderr } = await runCli(dir, 'init');
+  assert.equal(status, 0, stderr);
+  assert.doesNotMatch(stdout + stderr, /Kept your existing/);
+  assert.deepEqual(JSON.parse(read(dir, LINT_STAGED_FILE)), defaultConfig.lintStaged.config);
+
+  const preview = await runCli(dir, 'eject', '--dry-run');
+  assert.match(preview.stdout, /Would remove \.lintstagedrc\.json/);
+});
+
+test('upgrading from 1.x recognises a lint-staged config with custom commands', async () => {
+  // 1.x added the arrays of the user to its defaults
+  const config = { [SCRIPTS]: [PRETTIER, 'my-lint'], '*.css': 'stylelint' };
+  const dir = legacyProject(
+    {
+      [SCRIPTS]: ['eslint --fix', PRETTIER, 'my-lint'],
+      '*.{json,md,html,yml,yaml}': [PRETTIER],
+      '*.css': 'stylelint',
+    },
+    { lintStaged: { config } },
+  );
+  assert.equal((await runCli(dir, 'init')).status, 0);
+  assert.deepEqual(JSON.parse(read(dir, LINT_STAGED_FILE)), {
+    ...defaultConfig.lintStaged.config,
+    ...config,
+  });
+});
+
+test('upgrading from 1.x keeps a lint-staged config that was edited', async () => {
+  const dir = legacyProject({ ...LEGACY_LINT_STAGED, '*.css': 'stylelint' });
+  const before = read(dir, LINT_STAGED_FILE);
+  const { stdout, stderr } = await runCli(dir, 'init');
+  assert.match(stdout + stderr, /Kept your existing \.lintstagedrc\.json/);
+  assert.equal(read(dir, LINT_STAGED_FILE), before);
+});
+
+test('eject removes the lint-staged config of 1.x without a state file', async () => {
+  const dir = legacyProject(LEGACY_LINT_STAGED);
+  const { stdout } = await runCli(dir, 'eject', '--dry-run');
+  assert.match(stdout, /Would remove \.lintstagedrc\.json/);
+});
+
+test('a new project keeps a lint-staged config that looks like the one of 1.x', async () => {
+  const dir = createHost({ [LINT_STAGED_FILE]: JSON.stringify(LEGACY_LINT_STAGED) });
+  for (let i = 0; i < 2; i++) assert.equal((await runCli(dir, 'init')).status, 0);
+  assert.deepEqual(JSON.parse(read(dir, LINT_STAGED_FILE)), LEGACY_LINT_STAGED);
 });
 
 test('init keeps an existing config in any supported format', async () => {

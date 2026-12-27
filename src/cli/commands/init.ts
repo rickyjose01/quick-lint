@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { findConfigFile, loadConfig } from '../../config/loader.js';
 import { adoptLegacyHooks, setupHusky } from '../../adapters/husky.js';
-import { setupLintStaged } from '../../adapters/lint-staged.js';
+import { adoptLegacyLintStaged, setupLintStaged } from '../../adapters/lint-staged.js';
 import { emitIdeConfigs } from '../../ide/config-emitter.js';
 import { parseJsonObject, readTextIfExists } from '../../utils/json-file.js';
 import { logger } from '../../utils/logger.js';
@@ -136,6 +136,7 @@ export async function initCommand(): Promise<void> {
   // 3. A config without a state file means the project was set up by quicklint 1.x
   if (existingConfig && !(await readState(cwd))) {
     await adoptLegacyHooks(cwd, config);
+    await adoptLegacyLintStaged(cwd, config);
   }
 
   // 4. Ensure quicklint itself is installed (required for IDE proxy)
