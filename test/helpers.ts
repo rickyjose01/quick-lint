@@ -56,9 +56,18 @@ export interface CliResult {
 }
 
 /** Run the CLI from source in the given directory. */
-export async function runCli(dir: string, ...args: string[]): Promise<CliResult> {
+export async function runCli(dir: string, ...args: string[]): Promise<CliResult>;
+export async function runCli(
+  dir: string,
+  args: string[],
+  env: Record<string, string>,
+): Promise<CliResult>;
+export async function runCli(dir: string, ...params: unknown[]): Promise<CliResult> {
+  const [args, env] = Array.isArray(params[0])
+    ? (params as [string[], Record<string, string>])
+    : [params as string[], {}];
   const cli = path.join(ROOT, 'src', 'cli', 'index.ts');
-  const options = { cwd: dir, env: { ...process.env, NO_COLOR: '1' } };
+  const options = { cwd: dir, env: { ...process.env, NO_COLOR: '1', ...env } };
   return new Promise((resolve) => {
     const child = execFile(
       process.execPath,

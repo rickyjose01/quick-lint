@@ -43,6 +43,24 @@ describe('cli', { concurrency: 4 }, () => {
     }
   });
 
+  test('commands that do not lint work without ESLint installed', async () => {
+    const dir = createProject({ 'a.js': CLEAN });
+    // Makes every import of ESLint fail
+    const hook = `export async function resolve(name, context, next) {
+      if (name === 'eslint') throw new Error('blocked');
+      return next(name, context);
+    }`;
+    const register = `import { register } from 'node:module'; register(${JSON.stringify(
+      `data:text/javascript,${encodeURIComponent(hook)}`,
+    )});`;
+    const NODE_OPTIONS = `--import=data:text/javascript,${encodeURIComponent(register)}`;
+
+    assert.equal((await runCli(dir, ['--version'], { NODE_OPTIONS })).status, 0);
+    const { status, stderr } = await runCli(dir, ['lint'], { NODE_OPTIONS });
+    assert.equal(status, 1);
+    assert.match(stderr, /ESLint could not be loaded/);
+  });
+
   test('report uses the config, and options override it', async () => {
     const report = { format: 'json', outputDir: './quality' };
     const dir = createProject({
@@ -62,7 +80,7 @@ describe('cli', { concurrency: 4 }, () => {
 
   test('commit messages are validated', async () => {
     const dir = createProject({
-      good: 'feat: add login page\n',
+      good: `# ${'x'.repeat(120)}\nfeat: add login page\n# On branch main\n`,
       bad: 'added stuff\n',
       '.quicklintrc.json': JSON.stringify({ commitlint: { extends: [PRESET] } }),
     });

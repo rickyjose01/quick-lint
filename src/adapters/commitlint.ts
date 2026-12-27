@@ -3,6 +3,7 @@
  */
 import { promises as fs } from 'node:fs';
 import type { QuickLintConfig } from '../types/index.js';
+import { getGitConfig } from '../utils/git.js';
 import { logger } from '../utils/logger.js';
 
 /** Result of a commit message lint operation */
@@ -57,6 +58,26 @@ export async function lintCommitMessage(
 }
 
 /**
+ * Remove what git does not commit: comment lines, and the diff that `git commit -v` adds.
+ */
+export function stripComments(message: string, commentChar = '#'): string {
+  const lines = message.split(/\r?\n/);
+  const scissors = lines.findIndex(
+    (line) => line.startsWith(`${commentChar} ---`) && line.includes('>8'),
+  );
+  return lines
+    .slice(0, scissors === -1 ? undefined : scissors)
+    .filter((line) => !line.startsWith(commentChar))
+    .join('\n')
+    .trim();
+}
+
+function getCommentChar(): string {
+  const value = getGitConfig('core.commentString') ?? getGitConfig('core.commentChar');
+  return !value || value === 'auto' ? '#' : value;
+}
+
+/**
  * Lint the commit message from an edit file (used by the commit-msg hook).
  */
 export async function lintCommitMessageFromFile(
@@ -65,7 +86,7 @@ export async function lintCommitMessageFromFile(
 ): Promise<CommitlintResult> {
   try {
     const message = await fs.readFile(filePath, 'utf8');
-    return lintCommitMessage(config, message.trim());
+    return lintCommitMessage(config, stripComments(message, getCommentChar()));
   } catch {
     logger.error(`Could not read commit message file: ${filePath}`);
     return {
