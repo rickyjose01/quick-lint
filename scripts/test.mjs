@@ -16,7 +16,8 @@ if (files.length === 0) throw new Error('No test files found in test/');
 // Removed here, because on Windows a test process cannot delete folders it still has open
 const projects = mkdtempSync(path.join(tmpdir(), 'quicklint-test-'));
 try {
-  const { status } = spawnSync(process.execPath, ['--import', 'tsx', '--test', ...files], {
+  const args = ['--import', 'tsx', '--import', './scripts/quiet.mjs', '--test', ...files];
+  const { status } = spawnSync(process.execPath, args, {
     stdio: 'inherit',
     env: { ...process.env, QUICKLINT_TEST_DIR: projects },
   });
