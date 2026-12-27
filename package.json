@@ -71,6 +71,7 @@
     "url": "https://github.com/rickyjose01/quick-lint/issues"
   },
   "dependencies": {
+    "@eslint/compat": "^1.4.1",
     "chalk": "^5.4.1",
     "commander": "^13.1.0",
     "cosmiconfig": "^9.0.0",

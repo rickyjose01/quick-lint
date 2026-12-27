@@ -7,6 +7,7 @@
  */
 import type { QuickLintConfig } from '../types/index.js';
 
+const FORMAT = 'quicklint format';
 export const defaultConfig: QuickLintConfig = {
   eslint: {
     enabled: true,
@@ -107,8 +108,11 @@ export const defaultConfig: QuickLintConfig = {
     concurrent: true,
     config: {
       // quicklint's own commands follow this config even without generated IDE files
-      '*.{js,jsx,ts,tsx}': ['quicklint lint --fix', 'quicklint format'],
-      '*.{json,md,html,yml,yaml}': ['quicklint format'],
+      '*.{js,jsx,ts,tsx}': ['quicklint lint --fix', FORMAT],
+      '*.{json,md,html,yml,yaml}': [FORMAT],
+      // Separate, so that configs that replace one of the patterns above keep working
+      '*.{mjs,cjs,mts,cts}': ['quicklint lint --fix', FORMAT],
+      '*.{css,scss,less,jsonc,mdx,htm,graphql,gql}': [FORMAT],
     },
   },
 

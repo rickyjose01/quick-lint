@@ -5,12 +5,12 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { FormatFailure, QuickLintConfig, PrettierResult } from '../types/index.js';
 import { logger } from '../utils/logger.js';
-import { getStagedFiles } from '../utils/git.js';
+import { convertsLineEndings, getStagedFiles } from '../utils/git.js';
 
 export interface FormatOptions {
   /** Only process staged files. */
   staged?: boolean;
-  /** Only process these files, relative to the current directory. */
+  /** Only process these files and folders, relative to the current directory. */
   files?: string[];
 }
 
@@ -92,6 +92,18 @@ async function collectFormattableFiles(dir: string, ignoredDir: string): Promise
   return results;
 }
 
+/** Replace folders by the formattable files in them. */
+async function expandFolders(paths: string[], ignoredDir: string): Promise<string[]> {
+  const files: string[] = [];
+  for (const entry of paths) {
+    // A missing file is reported later, together with files that cannot be parsed
+    const stats = await fs.stat(entry).catch(() => null);
+    if (stats?.isDirectory()) files.push(...(await collectFormattableFiles(entry, ignoredDir)));
+    else files.push(entry);
+  }
+  return [...new Set(files)];
+}
+
 /**
  * Resolve the files to process based on the provided options.
  */
@@ -100,14 +112,18 @@ async function resolveFiles(
   cwd: string,
   options: FormatOptions,
 ): Promise<string[]> {
-  if (options.files?.length) return options.files.map((file) => path.resolve(cwd, file));
+  // Generated reports are not source files
+  const reportDir = path.resolve(cwd, config.sonarqube.report.outputDir);
+  if (options.files?.length) {
+    const paths = options.files.map((file) => path.resolve(cwd, file));
+    return expandFolders(paths, reportDir);
+  }
   if (options.staged) {
     return getStagedFiles()
       .filter(isFormattableFile)
       .map((file) => path.resolve(cwd, file));
   }
-  // Generated reports are not source files
-  return collectFormattableFiles(cwd, path.resolve(cwd, config.sonarqube.report.outputDir));
+  return collectFormattableFiles(cwd, reportDir);
 }
 
 /**
@@ -137,6 +153,11 @@ async function processFiles(
     resolveConfig: false,
   };
 
+  // Git for Windows checks files out with CRLF, and commits them with LF again
+  const ignoreCrlf = prettierConfig.endOfLine === 'lf' && convertsLineEndings();
+  const isFormatted = (content: string, formatted: string): boolean =>
+    formatted === content || (ignoreCrlf && formatted === content.replaceAll('\r\n', '\n'));
+
   for (const filePath of await resolveFiles(config, cwd, options)) {
     const relativePath = path.relative(cwd, filePath);
     try {
@@ -146,7 +167,7 @@ async function processFiles(
       result.totalFiles++;
       const content = await fs.readFile(filePath, 'utf8');
       const formatted = await prettier.format(content, { ...prettierConfig, filepath: filePath });
-      if (formatted !== content) {
+      if (!isFormatted(content, formatted)) {
         await onUnformatted(filePath, formatted);
         result.unformattedFiles.push(relativePath);
       }

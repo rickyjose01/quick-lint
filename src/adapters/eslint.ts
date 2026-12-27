@@ -1,12 +1,44 @@
 /**
  * ESLint adapter — runs ESLint with the resolved config via Node.js API
  */
-import { ESLint, Linter } from 'eslint';
+import { existsSync } from 'node:fs';
+import * as path from 'node:path';
+import type { Linter } from 'eslint';
 import type { QuickLintConfig, LintResult, FileResult } from '../types/index.js';
 import { logger } from '../utils/logger.js';
 import { getStagedFiles } from '../utils/git.js';
 
 const LINTABLE_FILE = /\.([cm]?[jt]s|[jt]sx)$/;
+
+/** Images, fonts and media. React Native loads them with `require()`. */
+const ASSET_IMPORT =
+  '\\.(?:png|jpe?g|gif|webp|avif|svg|bmp|ico|ttf|otf|woff2?|mp3|mp4|m4a|wav|mov|webm)$';
+
+/** `require()` is normal in CommonJS files, and is how React Native loads assets. */
+const REQUIRE_CONFIG: Linter.Config[] = [
+  {
+    files: ['**/*.{js,jsx,cjs}'],
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
+  {
+    files: ['**/*.{ts,tsx}'],
+    rules: { '@typescript-eslint/no-require-imports': ['error', { allow: [ASSET_IMPORT] }] },
+  },
+];
+
+/**
+ * Load ESLint on demand. Not every package manager installs peer dependencies, so `init` has
+ * to work without it.
+ */
+async function loadEslint(): Promise<typeof import('eslint').ESLint> {
+  try {
+    return (await import('eslint')).ESLint;
+  } catch (error) {
+    throw new Error('ESLint could not be loaded. Run "npx quicklint init" to install it', {
+      cause: error,
+    });
+  }
+}
 
 /**
  * Build the TypeScript plugin configuration or just the parser.
@@ -16,7 +48,7 @@ async function buildTypeScriptConfig(config: QuickLintConfig): Promise<Linter.Co
   const tseslint = await import('typescript-eslint');
   if (config.eslint.enabled) {
     const { recommended } = tseslint.default.configs;
-    return Array.isArray(recommended) ? (recommended as Linter.Config[]) : [];
+    return [...(recommended as Linter.Config[]), ...REQUIRE_CONFIG];
   }
   return [
     {
@@ -97,7 +129,12 @@ async function buildReactConfig(config: QuickLintConfig): Promise<Linter.Config[
 export async function buildEslintConfig(config: QuickLintConfig): Promise<Linter.Config[]> {
   const flatConfig: Linter.Config[] = [];
 
-  // Global ignores
+  // Global ignores. The user's patterns come last, so that they can re-include files
+  const gitignore = path.join(process.cwd(), '.gitignore');
+  if (existsSync(gitignore)) {
+    const { includeIgnoreFile } = await import('@eslint/compat');
+    flatConfig.push(includeIgnoreFile(gitignore) as Linter.Config);
+  }
   flatConfig.push({
     ignores: config.eslint.ignorePatterns,
   });
@@ -180,6 +217,7 @@ export async function runEslint(
     };
   }
 
+  const ESLint = await loadEslint();
   const flatConfig = await buildEslintConfig(config);
 
   const eslint = new ESLint({
