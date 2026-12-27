@@ -18,10 +18,11 @@ In beta. Until the final release, install it with `npm install --save-dev quickl
 - `.jsx` files are now linted, so new issues may appear.
 - `check` fails when a tool crashes or a file cannot be parsed. `format` also fails on files it cannot parse.
 - `lint --staged` and `format --staged` fail when git fails.
-- `format` skips files listed in `.prettierignore` and `.gitignore`.
+- `format` skips files listed in `.prettierignore` and `.gitignore`. `lint` skips files listed in `.gitignore`.
+- The pre-commit hook also checks `.mjs`, `.cjs`, `.mts` and `.cts` files, and formats CSS, GraphQL, MDX and JSONC files. If your config already has commands for one of these file types, set the new default pattern to `[]` so that they do not run at the same time.
 - `report` uses `sonarqube.report` from your config.
 - More issues are reported as vulnerabilities instead of code smells.
-- `init` keeps your existing config files and needs a `package.json`.
+- `init` keeps your existing config files, needs a `package.json`, and exits with an error when packages cannot be installed.
 - `eject` only removes what quicklint added.
 
 **Requirements**
@@ -40,11 +41,20 @@ In beta. Until the final release, install it with `npm install --save-dev quickl
 
 ### Added
 
-- `quicklint format [files...]` formats specific files, and `format --check` works with `--staged`.
+- `quicklint format [files...]` formats specific files and folders, and `format --check` works with `--staged`.
 - `.quicklint-state.json` records what `init` created, so that `eject` can undo exactly that.
+- `init` and `eject` use the package manager of your project: npm, pnpm or Yarn.
+- Misspelled options in your config are reported, and errors in a config file name the file and line.
 
 ### Fixed
 
+- quicklint starts when ESLint is not installed yet, so `init` works with Yarn and with `legacy-peer-deps`.
+- `init` no longer adds a `prepare` script when Husky could not be installed. It made every later install fail.
+- `init` tells you when it finds another Prettier or lint-staged config, instead of adding a second one.
+- `quicklint.config.ts` is refused with an explanation instead of being ignored.
+- `require()` is no longer an error in CommonJS files, or for images and fonts.
+- Commit messages written in an editor are no longer rejected because of git's comment lines.
+- `format --check` no longer reports every file in a Windows clone with `core.autocrlf=true`.
 - `init` no longer erases VS Code settings that contain comments, resets the pre-commit hook to `npm test`, or overwrites your ESLint and Prettier configs.
 - `eject` no longer deletes your own git hooks or uninstalls tools that your project already had, and `npm install` works afterwards.
 - `init` installs tool versions that work together.
